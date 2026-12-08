@@ -78,7 +78,17 @@ private fun formatIsoDate(year: Int, month: Int, day: Int): String {
 }
 
 @Composable
-fun App(onBiometricRequest: (onSuccess: () -> Unit) -> Unit = {}) {
+fun App(
+    onBiometricAction: (
+        action: String,
+        username: String,
+        role: String,
+        onSuccess: (String, String) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, _, _, _, onError ->
+        onError("La autenticación por huella no está configurada en esta plataforma.")
+    }
+) {
     KalooTheme {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -88,11 +98,7 @@ fun App(onBiometricRequest: (onSuccess: () -> Unit) -> Unit = {}) {
 
             when (val screen = currentScreen) {
                 is Screen.Login -> LoginView(
-                    onBiometricClick = {
-                        onBiometricRequest {
-                            currentScreen = Screen.Client("admin")
-                        }
-                    },
+                    onBiometricAction = onBiometricAction,
                     onGoToRegister = { currentScreen = Screen.Register },
                     onGoToRecover = { currentScreen = Screen.Recover },
                     onLoginSuccess = { username, role ->
@@ -122,7 +128,13 @@ fun App(onBiometricRequest: (onSuccess: () -> Unit) -> Unit = {}) {
 
 @Composable
 fun LoginView(
-    onBiometricClick: () -> Unit,
+    onBiometricAction: (
+        action: String,
+        username: String,
+        role: String,
+        onSuccess: (String, String) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit,
     onGoToRegister: () -> Unit,
     onGoToRecover: () -> Unit,
     onLoginSuccess: (String, String?) -> Unit
@@ -134,6 +146,7 @@ fun LoginView(
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var loginAsCoach by remember { mutableStateOf(false) }
+    var linkBiometric by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
 
@@ -247,13 +260,32 @@ fun LoginView(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.CenterEnd
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { linkBiometric = !linkBiometric }
+                    ) {
+                        Checkbox(
+                            checked = linkBiometric,
+                            onCheckedChange = { linkBiometric = it },
+                            colors = CheckboxDefaults.colors(checkedColor = KalooEmerald)
+                        )
+                        Text(
+                            text = "Vincular huella",
+                            color = KalooTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+
                     TextButton(onClick = onGoToRecover) {
                         Text(
-                            text = "¿Olvidaste tu usuario o contraseña?",
+                            text = "¿Olvidaste tu clave?",
                             color = KalooTextSecondary,
                             fontSize = 12.sp
                         )
@@ -278,7 +310,6 @@ fun LoginView(
                             isLoading = true
                             errorMessage = ""
                             val response = api.login(LoginRequest(username, password))
-                            isLoading = false
 
                             if (response.success && response.username != null) {
                                 val upperRole = response.role?.uppercase() ?: "CLIENTE"
@@ -286,14 +317,35 @@ fun LoginView(
                                 val isAdminRole = upperRole in listOf("ADMIN", "ADMINISTRADOR")
 
                                 if (loginAsCoach && !isTrainerRole && !isAdminRole) {
+                                    isLoading = false
                                     errorMessage = "Tu cuenta es de Cliente y no tiene acceso al Panel de Entrenador."
                                 } else if (!loginAsCoach && isTrainerRole) {
+                                    isLoading = false
                                     errorMessage = "Tu cuenta es de Entrenador. Selecciona la pestaña 'Entrenador' para ingresar."
                                 } else {
                                     val targetRole = if (loginAsCoach) "ENTRENADOR" else upperRole
-                                    onLoginSuccess(response.username, targetRole)
+                                    val validUser = response.username
+                                    if (linkBiometric) {
+                                        onBiometricAction(
+                                            "REGISTER",
+                                            validUser,
+                                            targetRole,
+                                            { _, _ ->
+                                                isLoading = false
+                                                onLoginSuccess(validUser, targetRole)
+                                            },
+                                            { _ ->
+                                                isLoading = false
+                                                onLoginSuccess(validUser, targetRole)
+                                            }
+                                        )
+                                    } else {
+                                        isLoading = false
+                                        onLoginSuccess(validUser, targetRole)
+                                    }
                                 }
                             } else {
+                                isLoading = false
                                 errorMessage = response.message ?: "Credenciales inválidas"
                             }
                         }
@@ -315,7 +367,24 @@ fun LoginView(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 OutlinedButton(
-                    onClick = onBiometricClick,
+                    onClick = {
+                        isLoading = true
+                        errorMessage = ""
+                        onBiometricAction(
+                            "AUTH",
+                            username.trim(),
+                            "",
+                            { savedUser, savedRole ->
+                                isLoading = false
+                                onLoginSuccess(savedUser, savedRole)
+                            },
+                            { err ->
+                                isLoading = false
+                                errorMessage = err
+                            }
+                        )
+                    },
+                    enabled = !isLoading,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
