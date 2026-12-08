@@ -140,7 +140,10 @@ fun LoginView(
     var isLoading by remember { mutableStateOf(false) }
 
     Box(
-        modifier = Modifier.fillMaxSize().padding(20.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
         contentAlignment = Alignment.Center
     ) {
         Card(
@@ -2246,8 +2249,9 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                             savePlanFeedback = ""
                                             scope.launch {
                                                 aiLoading = true
-                                                aiResponse = api.askAi(username, "rutina").respuesta
-                                                hasGeneratedAi = true
+                                                val res = api.askAi(username, "rutina")
+                                                aiResponse = res.respuesta
+                                                hasGeneratedAi = res.success
                                                 aiLoading = false
                                             }
                                         },
@@ -2263,8 +2267,9 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                             savePlanFeedback = ""
                                             scope.launch {
                                                 aiLoading = true
-                                                aiResponse = api.askAi(username, "dieta").respuesta
-                                                hasGeneratedAi = true
+                                                val res = api.askAi(username, "dieta")
+                                                aiResponse = res.respuesta
+                                                hasGeneratedAi = res.success
                                                 aiLoading = false
                                             }
                                         },
@@ -2635,8 +2640,9 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                             savePlanFeedback = ""
                                             scope.launch {
                                                 aiLoading = true
-                                                aiResponse = api.askAi(username, "rutina").respuesta
-                                                hasGeneratedAi = true
+                                                val res = api.askAi(username, "rutina")
+                                                aiResponse = res.respuesta
+                                                hasGeneratedAi = res.success
                                                 aiLoading = false
                                             }
                                         },
@@ -2652,8 +2658,9 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                             savePlanFeedback = ""
                                             scope.launch {
                                                 aiLoading = true
-                                                aiResponse = api.askAi(username, "dieta").respuesta
-                                                hasGeneratedAi = true
+                                                val res = api.askAi(username, "dieta")
+                                                aiResponse = res.respuesta
+                                                hasGeneratedAi = res.success
                                                 aiLoading = false
                                             }
                                         },
@@ -2680,8 +2687,9 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                             savePlanFeedback = ""
                                             scope.launch {
                                                 aiLoading = true
-                                                aiResponse = api.askAi(username, "consulta", customQuestion).respuesta
-                                                hasGeneratedAi = true
+                                                val res = api.askAi(username, "consulta", customQuestion)
+                                                aiResponse = res.respuesta
+                                                hasGeneratedAi = res.success
                                                 aiLoading = false
                                             }
                                         }
