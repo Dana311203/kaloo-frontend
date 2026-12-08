@@ -282,8 +282,13 @@ fun LoginView(
 
                             if (response.success && response.username != null) {
                                 val upperRole = response.role?.uppercase() ?: "CLIENTE"
-                                if (loginAsCoach && upperRole !in listOf("ENTRENADOR", "COACH", "ADMIN", "ADMINISTRADOR")) {
+                                val isTrainerRole = upperRole in listOf("ENTRENADOR", "COACH")
+                                val isAdminRole = upperRole in listOf("ADMIN", "ADMINISTRADOR")
+
+                                if (loginAsCoach && !isTrainerRole && !isAdminRole) {
                                     errorMessage = "Tu cuenta es de Cliente y no tiene acceso al Panel de Entrenador."
+                                } else if (!loginAsCoach && isTrainerRole) {
+                                    errorMessage = "Tu cuenta es de Entrenador. Selecciona la pestaña 'Entrenador' para ingresar."
                                 } else {
                                     val targetRole = if (loginAsCoach) "ENTRENADOR" else upperRole
                                     onLoginSuccess(response.username, targetRole)
@@ -413,22 +418,61 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
             modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Encabezado adaptable a móvil y escritorio
+            // Encabezado con icono/pastilla de notificación de dudas pendientes
             if (isCompact) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column {
-                        Text(
-                            text = "Panel de Entrenador",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = KalooTextPrimary
-                        )
-                        Text(
-                            text = "Bienvenido, @$coachUsername",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = KalooEmerald
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Panel de Entrenador",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = KalooTextPrimary
+                            )
+                            Text(
+                                text = "Bienvenido, @$coachUsername",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = KalooEmerald
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (pendingCount > 0) KalooOrange.copy(alpha = 0.22f) else KalooSurfaceVariant,
+                            modifier = Modifier
+                                .border(
+                                    1.dp,
+                                    if (pendingCount > 0) KalooOrange else KalooBorder,
+                                    RoundedCornerShape(20.dp)
+                                )
+                                .clickable { selectedTab = 1 }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (pendingCount > 0) KalooOrange else KalooTextSecondary)
+                                )
+                                Text(
+                                    text = if (pendingCount > 0) "Dudas ($pendingCount)" else "Sin dudas",
+                                    color = if (pendingCount > 0) KalooOrange else KalooTextSecondary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -468,7 +512,42 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                             color = KalooEmerald
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (pendingCount > 0) KalooOrange.copy(alpha = 0.22f) else KalooSurfaceVariant,
+                            modifier = Modifier
+                                .border(
+                                    1.dp,
+                                    if (pendingCount > 0) KalooOrange else KalooBorder,
+                                    RoundedCornerShape(20.dp)
+                                )
+                                .clickable { selectedTab = 1 }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (pendingCount > 0) KalooOrange else KalooTextSecondary)
+                                )
+                                Text(
+                                    text = if (pendingCount > 0) "Dudas ($pendingCount)" else "Sin dudas",
+                                    color = if (pendingCount > 0) KalooOrange else KalooTextSecondary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = { reloadAll() },
                             shape = RoundedCornerShape(12.dp)
@@ -485,7 +564,7 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                 }
             }
 
-            // Métricas sin cortes de palabra
+            // Métricas
             if (isCompact) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -495,7 +574,7 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                         StatMetricCard("Alumnos Activos", "${clients.size}", KalooEmerald, Modifier.weight(1f))
                         StatMetricCard("Dudas Pendientes", "$pendingCount", KalooOrange, Modifier.weight(1f))
                     }
-                    StatMetricCard("Consultas Respondidas", "$answeredCount", KalooTextPrimary, Modifier.fillMaxWidth())
+                    StatMetricCard("Conversaciones al día", "$answeredCount", KalooTextPrimary, Modifier.fillMaxWidth())
                 }
             } else {
                 Row(
@@ -504,17 +583,19 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                 ) {
                     StatMetricCard("Alumnos Activos", "${clients.size}", KalooEmerald, Modifier.weight(1f))
                     StatMetricCard("Dudas Pendientes", "$pendingCount", KalooOrange, Modifier.weight(1f))
-                    StatMetricCard("Respondidas", "$answeredCount", KalooTextPrimary, Modifier.weight(1f))
+                    StatMetricCard("Al día", "$answeredCount", KalooTextPrimary, Modifier.weight(1f))
                 }
             }
 
-            // Pestañas
+            // Pestañas con indicador naranja si hay mensajes sin responder
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("Alumnos (${clients.size})", "Dudas (${questions.size})").forEachIndexed { idx, label ->
+                listOf("Alumnos (${clients.size})", "Chats (${questions.size})").forEachIndexed { idx, label ->
                     val selected = selectedTab == idx
+                    val showBadge = idx == 1 && pendingCount > 0
+
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -525,14 +606,27 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                             .padding(vertical = 12.dp, horizontal = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = label,
-                            color = if (selected) KalooEmerald else KalooTextSecondary,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            textAlign = TextAlign.Center
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) KalooEmerald else KalooTextSecondary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                textAlign = TextAlign.Center
+                            )
+                            if (showBadge) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(KalooOrange)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -744,6 +838,7 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                     }
                 }
             } else {
+                // Conversación única por alumno
                 if (questions.isEmpty()) {
                     Card(
                         shape = RoundedCornerShape(16.dp),
@@ -752,13 +847,13 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                     ) {
                         Column(modifier = Modifier.padding(20.dp)) {
                             Text(
-                                text = "Sin consultas pendientes",
+                                text = "Sin conversaciones activas",
                                 fontWeight = FontWeight.Bold,
                                 color = KalooTextPrimary
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Cuando un alumno envíe una duda desde su cuenta, aparecerá aquí para que puedas responderle.",
+                                text = "Cuando un alumno envíe una consulta desde su cuenta, aparecerá aquí su hilo de chat.",
                                 fontSize = 13.sp,
                                 color = KalooTextSecondary
                             )
@@ -768,6 +863,7 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                     questions.forEach { item ->
                         val isAnswered = !item.answer.isNullOrBlank()
                         val draft = replyDrafts[item.id] ?: ""
+                        val lines = item.question.split("\n").filter { it.isNotBlank() }
 
                         Card(
                             shape = RoundedCornerShape(16.dp),
@@ -791,7 +887,7 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                                             color = KalooTextPrimary
                                         )
                                         Text(
-                                            text = item.createdAt,
+                                            text = "Última actividad: ${item.createdAt}",
                                             fontSize = 11.sp,
                                             color = KalooTextSecondary
                                         )
@@ -811,66 +907,60 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                                     }
                                 }
 
-                                Text(
-                                    text = "Pregunta: \"${item.question}\"",
-                                    color = KalooTextPrimary,
-                                    fontSize = 14.sp
-                                )
-
-                                if (isAnswered) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(KalooSurfaceVariant)
-                                            .padding(12.dp)
-                                    ) {
-                                        Column {
+                                // Historial completo de la conversación en burbujas
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    lines.forEach { line ->
+                                        val isCoachMsg = line.startsWith("Entrenador")
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (isCoachMsg) KalooEmerald.copy(alpha = 0.14f)
+                                                    else KalooSurfaceVariant
+                                                )
+                                                .padding(10.dp)
+                                        ) {
                                             Text(
-                                                text = "Respuesta de @${item.answeredBy ?: coachUsername}:",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = KalooEmerald
-                                            )
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                text = item.answer.orEmpty(),
+                                                text = line,
                                                 fontSize = 13.sp,
-                                                color = KalooTextPrimary
+                                                color = if (isCoachMsg) KalooEmerald else KalooTextPrimary,
+                                                fontWeight = if (isCoachMsg) FontWeight.Medium else FontWeight.Normal
                                             )
                                         }
                                     }
-                                } else {
-                                    OutlinedTextField(
-                                        value = draft,
-                                        onValueChange = { replyDrafts[item.id] = it },
-                                        label = { Text("Escribe tu respuesta...") },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Button(
-                                        onClick = {
-                                            if (draft.isNotBlank()) {
-                                                sendingReplyId = item.id
-                                                scope.launch {
-                                                    val ok = api.replyCoachQuestion(item.id, coachUsername, draft)
-                                                    sendingReplyId = null
-                                                    if (ok) {
-                                                        replyDrafts.remove(item.id)
-                                                        reloadAll()
-                                                    }
+                                }
+
+                                // Campo siempre disponible para continuar la misma conversación
+                                OutlinedTextField(
+                                    value = draft,
+                                    onValueChange = { replyDrafts[item.id] = it },
+                                    label = { Text("Responder a ${item.clientName}...") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = {
+                                        if (draft.isNotBlank()) {
+                                            sendingReplyId = item.id
+                                            scope.launch {
+                                                val ok = api.replyCoachQuestion(item.id, coachUsername, draft)
+                                                sendingReplyId = null
+                                                if (ok) {
+                                                    replyDrafts.remove(item.id)
+                                                    reloadAll()
                                                 }
                                             }
-                                        },
-                                        enabled = draft.isNotBlank() && sendingReplyId != item.id,
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            if (sendingReplyId == item.id) "Enviando..." else "Enviar Respuesta",
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                        }
+                                    },
+                                    enabled = draft.isNotBlank() && sendingReplyId != item.id,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        if (sendingReplyId == item.id) "Enviando..." else "Enviar mensaje",
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -3099,11 +3189,16 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                             }
                         }
 
-                        // Sección Consultar a un Entrenador con notificación y réplica al entrenador
+                        // Conversación única con el Entrenador
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = KalooSurface)
                         ) {
+                            val activeThread = myQuestions.firstOrNull()
+                            val threadLines = myQuestions
+                                .flatMap { it.question.split("\n") }
+                                .filter { it.isNotBlank() }
+
                             Column(
                                 modifier = Modifier.padding(18.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -3114,7 +3209,7 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Consultar a un Entrenador",
+                                        text = "Chat con tu Entrenador",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.sp,
                                         color = KalooTextPrimary,
@@ -3129,7 +3224,7 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                             }
                                         ) {
                                             Text(
-                                                text = "$unreadRepliesCount nueva(s)",
+                                                text = "Nueva respuesta",
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                 color = KalooEmerald,
                                                 fontSize = 11.sp,
@@ -3139,13 +3234,57 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                     }
                                 }
 
+                                if (threadLines.isEmpty()) {
+                                    Text(
+                                        text = "Envía una duda sobre tu rutina o alimentación para iniciar conversación con un entrenador.",
+                                        fontSize = 13.sp,
+                                        color = KalooTextSecondary
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        threadLines.forEach { line ->
+                                            val isCoachMsg = line.startsWith("Entrenador")
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(
+                                                        if (isCoachMsg) KalooEmerald.copy(alpha = 0.14f)
+                                                        else KalooSurfaceVariant
+                                                    )
+                                                    .padding(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = line,
+                                                    fontSize = 13.sp,
+                                                    color = if (isCoachMsg) KalooEmerald else KalooTextPrimary,
+                                                    fontWeight = if (isCoachMsg) FontWeight.Medium else FontWeight.Normal
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Text(
+                                        text = if (activeThread?.answer.isNullOrBlank()) "Estado: Esperando respuesta del entrenador"
+                                        else "Respondido por @${activeThread?.answeredBy ?: "Entrenador"}",
+                                        fontSize = 11.sp,
+                                        color = if (activeThread?.answer.isNullOrBlank()) KalooOrange else KalooEmerald,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+
                                 OutlinedTextField(
                                     value = trainerQuestion,
                                     onValueChange = {
                                         trainerQuestion = it
                                         trainerQStatus = ""
                                     },
-                                    label = { Text("Escribe tu duda para el entrenador") },
+                                    label = {
+                                        Text(
+                                            if (threadLines.isEmpty()) "Escribe tu duda para el entrenador"
+                                            else "Escribe un mensaje al entrenador..."
+                                        )
+                                    },
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -3159,7 +3298,7 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                     )
                                 }
 
-                                OutlinedButton(
+                                Button(
                                     onClick = {
                                         if (trainerQuestion.isNotBlank()) {
                                             scope.launch {
@@ -3172,7 +3311,8 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                                 sendingTrainerQ = false
                                                 if (ok) {
                                                     trainerQuestion = ""
-                                                    trainerQStatus = "Duda enviada al entrenador"
+                                                    trainerQStatus = "Mensaje enviado al entrenador"
+                                                    seenAnsweredIds = answeredQuestions.map { it.id }.toSet()
                                                     loadMyQuestions()
                                                 }
                                             }
@@ -3183,138 +3323,9 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        if (sendingTrainerQ) "Enviando..." else "Enviar duda al entrenador",
-                                        color = KalooEmerald
+                                        text = if (sendingTrainerQ) "Enviando..." else "Enviar mensaje",
+                                        fontWeight = FontWeight.Bold
                                     )
-                                }
-
-                                myQuestions.forEach { q ->
-                                    val hasAnswer = !q.answer.isNullOrBlank()
-                                    val isUnread = hasAnswer && q.id !in seenAnsweredIds
-                                    val isReplyingThis = activeReplyQuestionId == q.id
-                                    val followUpDraft = clientFollowUpDrafts[q.id] ?: ""
-
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(KalooSurfaceVariant)
-                                            .border(
-                                                width = if (isUnread) 1.dp else 0.dp,
-                                                color = if (isUnread) KalooEmerald else Color.Transparent,
-                                                shape = RoundedCornerShape(12.dp)
-                                            )
-                                            .padding(12.dp)
-                                    ) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "Tu duda: ${q.question}",
-                                                    fontSize = 13.sp,
-                                                    color = KalooTextPrimary,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                if (isUnread) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = KalooEmerald.copy(alpha = 0.2f),
-                                                        modifier = Modifier.padding(start = 6.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "Nueva",
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                            color = KalooEmerald,
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                    }
-                                                }
-                                            }
-
-                                            if (hasAnswer) {
-                                                Text(
-                                                    text = "Respuesta (@${q.answeredBy ?: "Entrenador"}): ${q.answer}",
-                                                    fontSize = 12.sp,
-                                                    color = KalooEmerald,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-
-                                                // Botón para responderle al entrenador
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = if (isReplyingThis) "Cancelar réplica" else "Responder al entrenador",
-                                                        color = KalooOrange,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        modifier = Modifier.clickable {
-                                                            seenAnsweredIds = seenAnsweredIds + q.id
-                                                            activeReplyQuestionId = if (isReplyingThis) null else q.id
-                                                        }
-                                                    )
-                                                    if (isUnread) {
-                                                        Text(
-                                                            text = "Marcar leída",
-                                                            color = KalooTextSecondary,
-                                                            fontSize = 11.sp,
-                                                            modifier = Modifier.clickable {
-                                                                seenAnsweredIds = seenAnsweredIds + q.id
-                                                            }
-                                                        )
-                                                    }
-                                                }
-
-                                                if (isReplyingThis) {
-                                                    OutlinedTextField(
-                                                        value = followUpDraft,
-                                                        onValueChange = { clientFollowUpDrafts[q.id] = it },
-                                                        label = { Text("Escribe tu respuesta para @${q.answeredBy ?: "Entrenador"}") },
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    )
-                                                    Button(
-                                                        onClick = {
-                                                            if (followUpDraft.isNotBlank()) {
-                                                                sendingFollowUpId = q.id
-                                                                scope.launch {
-                                                                    val ok = api.sendCoachQuestion(
-                                                                        clientUsername = username,
-                                                                        clientName = profile?.nombre ?: username,
-                                                                        question = "Respuesta a @${q.answeredBy ?: "Entrenador"} (sobre \"${q.question.take(35)}\"): $followUpDraft"
-                                                                    )
-                                                                    sendingFollowUpId = null
-                                                                    if (ok) {
-                                                                        clientFollowUpDrafts.remove(q.id)
-                                                                        activeReplyQuestionId = null
-                                                                        seenAnsweredIds = seenAnsweredIds + q.id
-                                                                        trainerQStatus = "Respuesta enviada al entrenador"
-                                                                        loadMyQuestions()
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        enabled = followUpDraft.isNotBlank() && sendingFollowUpId != q.id,
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        Text(
-                                                            text = if (sendingFollowUpId == q.id) "Enviando..." else "Enviar respuesta",
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 12.sp
-                                                        )
-                                                    }
-                                                }
-                                            } else {
-                                                Text("Estado: Pendiente de respuesta", fontSize = 11.sp, color = KalooOrange)
-                                            }
-                                        }
-                                    }
                                 }
                             }
                         }
