@@ -28,6 +28,23 @@ data class KalooBasicResponse(
 )
 
 @Serializable
+data class KalooRecoverUsernameRequest(val nombre: String)
+
+@Serializable
+data class KalooRecoverUsernameResponse(
+    val success: Boolean,
+    val usernames: List<String> = emptyList(),
+    val message: String
+)
+
+@Serializable
+data class KalooResetPasswordRequest(
+    val username: String,
+    val nombre: String,
+    val newPassword: String
+)
+
+@Serializable
 data class KalooUserProfile(
     val username: String,
     val nombre: String,
@@ -95,6 +112,28 @@ class KalooFeatureApi {
                 ignoreUnknownKeys = true
                 isLenient = true
             })
+        }
+    }
+
+    suspend fun recoverUsername(nombre: String): KalooRecoverUsernameResponse {
+        return try {
+            client.post("$baseUrl/api/auth/recover-username") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooRecoverUsernameRequest(nombre))
+            }.body()
+        } catch (e: Exception) {
+            KalooRecoverUsernameResponse(false, emptyList(), "Error de conexión: ${e.message}")
+        }
+    }
+
+    suspend fun resetPassword(username: String, nombre: String, newPassword: String): KalooBasicResponse {
+        return try {
+            client.post("$baseUrl/api/auth/reset-password") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooResetPasswordRequest(username, nombre, newPassword))
+            }.body()
+        } catch (e: Exception) {
+            KalooBasicResponse(success = false, message = "Error de conexión: ${e.message}")
         }
     }
 

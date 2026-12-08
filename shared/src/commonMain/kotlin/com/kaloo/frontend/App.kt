@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 sealed class Screen {
     object Login : Screen()
     object Register : Screen()
+    object Recover : Screen()
     data class Admin(val username: String) : Screen()
     data class Coach(val username: String) : Screen()
     data class Client(val username: String) : Screen()
@@ -61,6 +63,7 @@ fun App(onBiometricRequest: (onSuccess: () -> Unit) -> Unit = {}) {
                         }
                     },
                     onGoToRegister = { currentScreen = Screen.Register },
+                    onGoToRecover = { currentScreen = Screen.Recover },
                     onLoginSuccess = { username, role ->
                         currentScreen = when (role?.uppercase()) {
                             "ADMINISTRADOR", "ADMIN" -> Screen.Admin(username)
@@ -75,6 +78,9 @@ fun App(onBiometricRequest: (onSuccess: () -> Unit) -> Unit = {}) {
                         currentScreen = Screen.Client(username)
                     }
                 )
+                is Screen.Recover -> RecoverAccountView(
+                    onBackToLogin = { currentScreen = Screen.Login }
+                )
                 is Screen.Admin -> AdminScreen(screen.username) { currentScreen = Screen.Login }
                 is Screen.Coach -> CoachScreen(screen.username) { currentScreen = Screen.Login }
                 is Screen.Client -> KalooMemberDashboard(screen.username) { currentScreen = Screen.Login }
@@ -87,6 +93,7 @@ fun App(onBiometricRequest: (onSuccess: () -> Unit) -> Unit = {}) {
 fun LoginView(
     onBiometricClick: () -> Unit,
     onGoToRegister: () -> Unit,
+    onGoToRecover: () -> Unit,
     onLoginSuccess: (String, String?) -> Unit
 ) {
     val api = remember { AuthApi() }
@@ -94,6 +101,7 @@ fun LoginView(
 
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
 
@@ -139,12 +147,37 @@ fun LoginView(
                     value = password,
                     onValueChange = { password = it },
                     label = { Text("Contraseña") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        Text(
+                            text = if (passwordVisible) "Ocultar" else "Mostrar",
+                            color = KalooEmerald,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .clickable { passwordVisible = !passwordVisible }
+                        )
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(16.dp))
+
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    TextButton(onClick = onGoToRecover) {
+                        Text(
+                            text = "¿Olvidaste tu usuario o contraseña?",
+                            color = KalooTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
 
                 if (errorMessage.isNotEmpty()) {
                     Text(errorMessage, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
@@ -197,6 +230,287 @@ fun LoginView(
 }
 
 @Composable
+fun RecoverAccountView(onBackToLogin: () -> Unit) {
+    val api = remember { KalooFeatureApi() }
+    val scope = rememberCoroutineScope()
+
+    var mode by remember { mutableStateOf(0) } // 0 = Restablecer contraseña, 1 = Olvidé mi usuario
+
+    // Estados para restablecer contraseña
+    var resetUser by remember { mutableStateOf("") }
+    var resetNombre by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var newPassVisible by remember { mutableStateOf(false) }
+
+    // Estados para recuperar usuario
+    var recoverNombre by remember { mutableStateOf("") }
+    var foundUsernames by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    var isLoading by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf("") }
+    var isSuccess by remember { mutableStateOf(false) }
+
+    val modes = listOf("Restablecer contraseña", "Olvidé mi usuario")
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            modifier = Modifier.widthIn(max = 450.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Recuperar Acceso",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = KalooEmerald
+                )
+                Text(
+                    text = "Restablece tu contraseña o consulta tu usuario",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = KalooTextSecondary
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Selector de modo
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    modes.forEachIndexed { index, title ->
+                        val selected = mode == index
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (selected) KalooEmerald.copy(alpha = 0.18f)
+                                    else KalooSurfaceVariant
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) KalooEmerald else KalooBorder,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable {
+                                    mode = index
+                                    statusMessage = ""
+                                    isSuccess = false
+                                    foundUsernames = emptyList()
+                                }
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = title,
+                                color = if (selected) KalooEmerald else KalooTextSecondary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                if (mode == 0) {
+                    OutlinedTextField(
+                        value = resetUser,
+                        onValueChange = {
+                            resetUser = it
+                            statusMessage = ""
+                        },
+                        label = { Text("Usuario") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = resetNombre,
+                        onValueChange = {
+                            resetNombre = it
+                            statusMessage = ""
+                        },
+                        label = { Text("Nombre completo registrado") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = newPassword,
+                        onValueChange = {
+                            newPassword = it
+                            statusMessage = ""
+                        },
+                        label = { Text("Nueva contraseña") },
+                        visualTransformation = if (newPassVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            Text(
+                                text = if (newPassVisible) "Ocultar" else "Mostrar",
+                                color = KalooEmerald,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .clickable { newPassVisible = !newPassVisible }
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    if (statusMessage.isNotEmpty()) {
+                        Text(
+                            text = statusMessage,
+                            color = if (isSuccess) KalooEmerald else MaterialTheme.colorScheme.error,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                isLoading = true
+                                statusMessage = ""
+                                val res = api.resetPassword(resetUser, resetNombre, newPassword)
+                                isLoading = false
+                                isSuccess = res.success
+                                statusMessage = res.message ?: ""
+                            }
+                        },
+                        enabled = !isLoading && resetUser.isNotBlank() && resetNombre.isNotBlank() && newPassword.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text(
+                            if (isLoading) "Actualizando..." else "Actualizar contraseña",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = recoverNombre,
+                        onValueChange = {
+                            recoverNombre = it
+                            statusMessage = ""
+                            foundUsernames = emptyList()
+                        },
+                        label = { Text("Nombre completo registrado") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    if (statusMessage.isNotEmpty()) {
+                        Text(
+                            text = statusMessage,
+                            color = if (isSuccess) KalooEmerald else MaterialTheme.colorScheme.error,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    if (foundUsernames.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(KalooSurfaceVariant)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Usuario(s) asociado(s):",
+                                fontSize = 12.sp,
+                                color = KalooTextSecondary
+                            )
+                            foundUsernames.forEach { userFound ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "@$userFound",
+                                        color = KalooEmerald,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                    Text(
+                                        text = "Restablecer clave",
+                                        color = KalooOrange,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable {
+                                            resetUser = userFound
+                                            resetNombre = recoverNombre
+                                            mode = 0
+                                            statusMessage = ""
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                isLoading = true
+                                statusMessage = ""
+                                val res = api.recoverUsername(recoverNombre)
+                                isLoading = false
+                                isSuccess = res.success
+                                statusMessage = res.message
+                                foundUsernames = res.usernames
+                            }
+                        },
+                        enabled = !isLoading && recoverNombre.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text(
+                            if (isLoading) "Buscando..." else "Buscar mi usuario",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                TextButton(onClick = onBackToLogin) {
+                    Text("Volver a Iniciar Sesión", color = KalooTextSecondary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun RegisterView(
     onBackToLogin: () -> Unit,
     onRegisterSuccess: (String) -> Unit
@@ -208,6 +522,7 @@ fun RegisterView(
     var username by remember { mutableStateOf("") }
     var userEditedUsername by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var objetivo by remember { mutableStateOf("Ganar músculo") }
     var pesoText by remember { mutableStateOf("70.0") }
     var alturaText by remember { mutableStateOf("1.70") }
@@ -222,7 +537,6 @@ fun RegisterView(
 
     val objetivos = listOf("Ganar músculo", "Bajar grasa", "Resistencia", "Mantenimiento")
 
-    // Valida disponibilidad y pide sugerencia única al backend con pequeño debounce
     LaunchedEffect(username, nombre) {
         if (username.isBlank() && nombre.isBlank()) {
             isUsernameAvailable = null
@@ -238,7 +552,6 @@ fun RegisterView(
             isUsernameAvailable = res.available
             usernameStatusText = res.message
             suggestedUsername = res.suggestion
-            // Si el usuario no lo editó a mano y el autogenerado estaba ocupado, aplica el único sugerido
             if (!userEditedUsername && !res.available && res.suggestion.isNotBlank()) {
                 username = res.suggestion
             }
@@ -303,7 +616,6 @@ fun RegisterView(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Indicador de disponibilidad y recomendación clickable
                 if (username.isNotBlank() || suggestedUsername.isNotBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(
@@ -354,7 +666,18 @@ fun RegisterView(
                     value = password,
                     onValueChange = { password = it },
                     label = { Text("Contraseña") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        Text(
+                            text = if (passwordVisible) "Ocultar" else "Mostrar",
+                            color = KalooEmerald,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .clickable { passwordVisible = !passwordVisible }
+                        )
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -492,7 +815,6 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
     var streak by remember { mutableStateOf<KalooStreakResponse?>(null) }
     var checkInLoading by remember { mutableStateOf(false) }
 
-    // Estados de edición de Perfil
     var editNombre by remember { mutableStateOf("") }
     var editObjetivo by remember { mutableStateOf("Mantenimiento") }
     var editPesoText by remember { mutableStateOf("70.0") }
@@ -581,7 +903,6 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                 modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Cabecera superior
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -615,7 +936,6 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                 }
 
                 when (selectedTab) {
-                    // TAB 0: INICIO Y RACHAS
                     0 -> {
                         Card(
                             shape = RoundedCornerShape(20.dp),
@@ -756,7 +1076,6 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                         }
                     }
 
-                    // TAB 1: COACH IA
                     1 -> {
                         Card(
                             shape = RoundedCornerShape(20.dp),
@@ -847,7 +1166,6 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                         }
                     }
 
-                    // TAB 2: PERFIL EDITABLE (EXCEPTO USUARIO ÚNICO)
                     2 -> {
                         Card(
                             shape = RoundedCornerShape(20.dp),
@@ -859,7 +1177,6 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                             ) {
                                 Text("Ficha Física", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = KalooEmerald)
 
-                                // Usuario único de solo lectura
                                 OutlinedTextField(
                                     value = "@$username",
                                     onValueChange = {},
