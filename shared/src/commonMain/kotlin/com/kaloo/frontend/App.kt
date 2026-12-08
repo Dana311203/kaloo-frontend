@@ -46,6 +46,38 @@ private fun buildLocalUsernameSuggestion(fullName: String): String {
         .trim('.')
 }
 
+// Utilidades de calendario en Kotlin puro (compatible con Android, Desktop y WasmJS)
+private fun isLeapYear(year: Int): Boolean =
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+
+private fun daysInMonth(year: Int, month: Int): Int = when (month) {
+    1, 3, 5, 7, 8, 10, 12 -> 31
+    4, 6, 9, 11 -> 30
+    2 -> if (isLeapYear(year)) 29 else 28
+    else -> 30
+}
+
+// 0 = Lunes ... 6 = Domingo
+private fun firstDayOfWeekMondayZero(year: Int, month: Int): Int {
+    val t = intArrayOf(0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4)
+    val y = if (month < 3) year - 1 else year
+    val sundayZero = (y + y / 4 - y / 100 + y / 400 + t[month - 1] + 1) % 7
+    return (sundayZero + 6) % 7
+}
+
+private fun monthNameEs(month: Int): String = when (month) {
+    1 -> "Enero"; 2 -> "Febrero"; 3 -> "Marzo"; 4 -> "Abril"
+    5 -> "Mayo"; 6 -> "Junio"; 7 -> "Julio"; 8 -> "Agosto"
+    9 -> "Septiembre"; 10 -> "Octubre"; 11 -> "Noviembre"; 12 -> "Diciembre"
+    else -> ""
+}
+
+private fun formatIsoDate(year: Int, month: Int, day: Int): String {
+    val m = month.toString().padStart(2, '0')
+    val d = day.toString().padStart(2, '0')
+    return "$year-$m-$d"
+}
+
 @Composable
 fun App(onBiometricRequest: (onSuccess: () -> Unit) -> Unit = {}) {
     KalooTheme {
@@ -282,13 +314,16 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
     var questions by remember { mutableStateOf<List<KalooCoachQuestion>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
-    // Estado para generar planes IA a un alumno real
+    // Estado para generar, editar, anexar nota y enviar dieta/rutina al alumno
     var selectedClientForAi by remember { mutableStateOf<KalooAdminUser?>(null) }
+    var aiPlanTipo by remember { mutableStateOf("DIETA") }
     var aiPlanTitle by remember { mutableStateOf("") }
     var aiPlanContent by remember { mutableStateOf("") }
+    var coachExtraNote by remember { mutableStateOf("") }
     var aiPlanLoading by remember { mutableStateOf(false) }
+    var sendingPlan by remember { mutableStateOf(false) }
+    var planSentBanner by remember { mutableStateOf("") }
 
-    // Estado de borradores de respuesta por pregunta
     val replyDrafts = remember { mutableStateMapOf<String, String>() }
     var sendingReplyId by remember { mutableStateOf<String?>(null) }
 
@@ -322,7 +357,6 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
             modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Encabezado
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -357,7 +391,6 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                 }
             }
 
-            // Métricas reales
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -397,7 +430,6 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                 }
             }
 
-            // Pestañas tipo píldora sin íconos
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -425,6 +457,22 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                 }
             }
 
+            if (planSentBanner.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = KalooEmerald.copy(alpha = 0.18f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = planSentBanner,
+                        modifier = Modifier.padding(14.dp),
+                        color = KalooEmerald,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+
             if (isLoading) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -434,8 +482,8 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                     Text("Cargando datos reales...", color = KalooTextSecondary)
                 }
             } else if (selectedTab == 0) {
-                // TAB 0: ALUMNOS REALES Y GENERACIÓN DE PLANES CON IA
-                if (selectedClientForAi != null) {
+                val targetClient = selectedClientForAi
+                if (targetClient != null) {
                     Card(
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = KalooSurfaceVariant),
@@ -443,7 +491,7 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -463,6 +511,7 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                                     modifier = Modifier.clickable { selectedClientForAi = null }
                                 )
                             }
+
                             if (aiPlanLoading) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -472,7 +521,53 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                                     Text("Generando propuesta con IA...", color = KalooTextSecondary, fontSize = 13.sp)
                                 }
                             } else {
-                                Text(aiPlanContent, color = KalooTextPrimary, fontSize = 14.sp, lineHeight = 20.sp)
+                                OutlinedTextField(
+                                    value = aiPlanContent,
+                                    onValueChange = { aiPlanContent = it },
+                                    label = { Text("Contenido del plan (puedes editarlo antes de enviar)") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp)
+                                )
+
+                                OutlinedTextField(
+                                    value = coachExtraNote,
+                                    onValueChange = { coachExtraNote = it },
+                                    label = { Text("Recomendación propia o anexo del entrenador (opcional)") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Button(
+                                    onClick = {
+                                        sendingPlan = true
+                                        scope.launch {
+                                            val ok = api.savePlan(
+                                                KalooSavePlanRequest(
+                                                    clientUsername = targetClient.username,
+                                                    tipo = aiPlanTipo,
+                                                    title = aiPlanTitle,
+                                                    content = aiPlanContent,
+                                                    coachNote = coachExtraNote,
+                                                    sender = "@$coachUsername"
+                                                )
+                                            )
+                                            sendingPlan = false
+                                            if (ok) {
+                                                planSentBanner = "Plan enviado a ${targetClient.nombre} (@${targetClient.username})"
+                                                coachExtraNote = ""
+                                                selectedClientForAi = null
+                                            }
+                                        }
+                                    },
+                                    enabled = !sendingPlan && aiPlanContent.isNotBlank(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Text(
+                                        text = if (sendingPlan) "Enviando al alumno..." else "Enviar al cliente con mi recomendación",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -515,7 +610,7 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                                         color = KalooEmerald
                                     )
                                     Text(
-                                        text = "Peso: ${client.peso} kg · Altura: ${client.altura} m",
+                                        text = "Peso: ${client.peso} kg · Altura: ${client.altura} m · Plan: ${client.membershipPlan}",
                                         fontSize = 12.sp,
                                         color = KalooTextSecondary
                                     )
@@ -524,8 +619,11 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
+                                            planSentBanner = ""
                                             selectedClientForAi = client
-                                            aiPlanTitle = "Rutina IA sugerida para ${client.nombre}"
+                                            aiPlanTipo = "RUTINA"
+                                            aiPlanTitle = "Rutina personalizada para ${client.nombre}"
+                                            coachExtraNote = ""
                                             aiPlanLoading = true
                                             scope.launch {
                                                 aiPlanContent = api.askAi(client.username, "rutina").respuesta
@@ -538,8 +636,11 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                                     }
                                     OutlinedButton(
                                         onClick = {
+                                            planSentBanner = ""
                                             selectedClientForAi = client
-                                            aiPlanTitle = "Dieta IA sugerida para ${client.nombre}"
+                                            aiPlanTipo = "DIETA"
+                                            aiPlanTitle = "Dieta personalizada para ${client.nombre}"
+                                            coachExtraNote = ""
                                             aiPlanLoading = true
                                             scope.launch {
                                                 aiPlanContent = api.askAi(client.username, "dieta").respuesta
@@ -556,7 +657,6 @@ fun KalooCoachDashboard(coachUsername: String, onLogout: () -> Unit) {
                     }
                 }
             } else {
-                // TAB 1: DUDAS REALES DE ALUMNOS
                 if (questions.isEmpty()) {
                     Card(
                         shape = RoundedCornerShape(16.dp),
@@ -702,20 +802,24 @@ fun KalooAdminDashboard(adminUsername: String, onLogout: () -> Unit) {
     val api = remember { KalooFeatureApi() }
     val scope = rememberCoroutineScope()
 
+    var selectedTab by remember { mutableStateOf(0) }
     var users by remember { mutableStateOf<List<KalooAdminUser>>(emptyList()) }
+    var analytics by remember { mutableStateOf(KalooAdminAnalytics()) }
     var isLoading by remember { mutableStateOf(true) }
     var actionMessage by remember { mutableStateOf("") }
+    var renewTargetUser by remember { mutableStateOf<KalooAdminUser?>(null) }
 
-    fun reloadUsers() {
+    fun reloadAll() {
         scope.launch {
             isLoading = true
             users = api.getAllUsers()
+            analytics = api.getAdminAnalytics()
             isLoading = false
         }
     }
 
     LaunchedEffect(Unit) {
-        reloadUsers()
+        reloadAll()
     }
 
     val totalUsers = users.size
@@ -730,7 +834,7 @@ fun KalooAdminDashboard(adminUsername: String, onLogout: () -> Unit) {
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
-            modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth(),
+            modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
@@ -746,14 +850,14 @@ fun KalooAdminDashboard(adminUsername: String, onLogout: () -> Unit) {
                         color = KalooTextPrimary
                     )
                     Text(
-                        text = "Bienvenido, @$adminUsername · Base de datos en vivo",
+                        text = "Bienvenido, @$adminUsername · Control y métricas en vivo",
                         style = MaterialTheme.typography.bodySmall,
                         color = KalooEmerald
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        onClick = { reloadUsers() },
+                        onClick = { reloadAll() },
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("Actualizar", color = KalooTextPrimary)
@@ -799,9 +903,48 @@ fun KalooAdminDashboard(adminUsername: String, onLogout: () -> Unit) {
                     colors = CardDefaults.cardColors(containerColor = KalooSurface)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Por vencer (1d)", fontSize = 12.sp, color = KalooTextSecondary)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("${analytics.expiringSoonMemberships}", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = KalooOrange)
+                    }
+                }
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = KalooSurface)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
                         Text("Entrenadores", fontSize = 12.sp, color = KalooTextSecondary)
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("$totalCoaches", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = KalooOrange)
+                        Text("$totalCoaches", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = KalooTextPrimary)
+                    }
+                }
+            }
+
+            // Pestañas del Administrador
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                listOf("Usuarios y Membresías", "Gráficas de Asistencia").forEachIndexed { idx, label ->
+                    val selected = selectedTab == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) KalooEmerald.copy(alpha = 0.18f) else KalooSurface)
+                            .border(1.dp, if (selected) KalooEmerald else KalooBorder, RoundedCornerShape(12.dp))
+                            .clickable { selectedTab = idx }
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) KalooEmerald else KalooTextSecondary,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
@@ -815,12 +958,59 @@ fun KalooAdminDashboard(adminUsername: String, onLogout: () -> Unit) {
                 )
             }
 
-            Text(
-                text = "Usuarios Registrados (${users.size})",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = KalooTextPrimary
-            )
+            val targetRenew = renewTargetUser
+            if (targetRenew != null) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = KalooSurfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Renovar membresía de ${targetRenew.nombre} (@${targetRenew.username})",
+                                fontWeight = FontWeight.Bold,
+                                color = KalooEmerald
+                            )
+                            Text(
+                                text = "Cerrar",
+                                color = KalooTextSecondary,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable { renewTargetUser = null }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("Visita", "Semanal", "Mensual", "Anual").forEach { planName ->
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            val updated = api.renewMembership(targetRenew.username, planName)
+                                            if (updated != null) {
+                                                actionMessage = "Membresía de @${targetRenew.username} renovada a $planName (vence ${updated.endDate})"
+                                                renewTargetUser = null
+                                                reloadAll()
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(planName, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             if (isLoading) {
                 Row(
@@ -828,48 +1018,93 @@ fun KalooAdminDashboard(adminUsername: String, onLogout: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp), color = KalooEmerald)
-                    Text("Cargando usuarios de Neon...", color = KalooTextSecondary)
+                    Text("Cargando información...", color = KalooTextSecondary)
                 }
-            } else if (users.isEmpty()) {
-                Text("No hay usuarios registrados todavía.", color = KalooTextSecondary)
-            } else {
+            } else if (selectedTab == 0) {
+                Text(
+                    text = "Usuarios Registrados (${users.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = KalooTextPrimary
+                )
+
                 users.forEach { user ->
                     val isMainAdmin = user.username.equals("admin", ignoreCase = true)
                     val isTrainer = user.role.uppercase() in listOf("ENTRENADOR", "COACH")
+                    val isClient = !isMainAdmin && !isTrainer
 
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = KalooSurface),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(16.dp).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = user.nombre,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
-                                    color = KalooTextPrimary
-                                )
-                                Text(
-                                    text = "@${user.username} · ${user.role.uppercase()}",
-                                    fontSize = 12.sp,
-                                    color = if (isTrainer) KalooOrange else KalooEmerald
-                                )
-                                if (!isTrainer && !isMainAdmin) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Objetivo: ${user.objetivo} · Peso: ${user.peso} kg · Altura: ${user.altura} m",
-                                        fontSize = 12.sp,
-                                        color = KalooTextSecondary
+                                        text = user.nombre,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = KalooTextPrimary
                                     )
+                                    Text(
+                                        text = "@${user.username} · ${user.role.uppercase()}",
+                                        fontSize = 12.sp,
+                                        color = if (isTrainer) KalooOrange else KalooEmerald
+                                    )
+                                    if (isClient) {
+                                        Text(
+                                            text = "Objetivo: ${user.objetivo} · Peso: ${user.peso} kg · Altura: ${user.altura} m",
+                                            fontSize = 12.sp,
+                                            color = KalooTextSecondary
+                                        )
+                                    }
+                                }
+
+                                if (isClient) {
+                                    val statusLabel = when {
+                                        user.daysRemaining < 0 -> "Vencida"
+                                        user.daysRemaining in 0..1 -> "Vence en ${user.daysRemaining}d"
+                                        else -> "${user.daysRemaining}d restantes"
+                                    }
+                                    val badgeColor = when {
+                                        user.daysRemaining < 0 -> MaterialTheme.colorScheme.error
+                                        user.daysRemaining in 0..1 -> KalooOrange
+                                        else -> KalooEmerald
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = badgeColor.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "${user.membershipPlan} · $statusLabel",
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            color = badgeColor,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
 
                             if (!isMainAdmin) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (isClient) {
+                                        OutlinedButton(
+                                            onClick = { renewTargetUser = user },
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text("Renovar Membresía", color = KalooOrange, fontSize = 12.sp)
+                                        }
+                                    }
+
                                     OutlinedButton(
                                         onClick = {
                                             val nextRole = if (isTrainer) "CLIENTE" else "ENTRENADOR"
@@ -877,7 +1112,7 @@ fun KalooAdminDashboard(adminUsername: String, onLogout: () -> Unit) {
                                                 val ok = api.updateUserRole(user.username, nextRole)
                                                 if (ok) {
                                                     actionMessage = "@${user.username} ahora es $nextRole"
-                                                    reloadUsers()
+                                                    reloadAll()
                                                 }
                                             }
                                         },
@@ -896,7 +1131,7 @@ fun KalooAdminDashboard(adminUsername: String, onLogout: () -> Unit) {
                                                 val ok = api.deleteUser(user.username)
                                                 if (ok) {
                                                     actionMessage = "Usuario @${user.username} eliminado"
-                                                    reloadUsers()
+                                                    reloadAll()
                                                 }
                                             }
                                         },
@@ -908,18 +1143,128 @@ fun KalooAdminDashboard(adminUsername: String, onLogout: () -> Unit) {
                                         Text("Eliminar", color = Color.White, fontSize = 12.sp)
                                     }
                                 }
-                            } else {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = KalooEmerald.copy(alpha = 0.16f)
+                            }
+                        }
+                    }
+                }
+            } else {
+                // TAB 1: GRÁFICAS DE ASISTENCIA Y SUSCRIPCIONES
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = KalooSurface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Text(
+                            text = "Asistencia Diaria (Últimos 7 días)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = KalooEmerald
+                        )
+
+                        val maxDayCount = (analytics.last7Days.maxOfOrNull { it.count } ?: 1).coerceAtLeast(1)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(KalooSurfaceVariant)
+                                .padding(horizontal = 14.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            analytics.last7Days.forEach { day ->
+                                val ratio = (day.count.toFloat() / maxDayCount.toFloat()).coerceIn(0.06f, 1f)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Bottom,
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
                                 ) {
                                     Text(
-                                        text = "Principal",
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        color = KalooEmerald,
+                                        text = "${day.count}",
                                         fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (day.count > 0) KalooEmerald else KalooTextSecondary
                                     )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .width(26.dp)
+                                            .fillMaxHeight(ratio * 0.72f)
+                                            .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                                            .background(if (day.count > 0) KalooEmerald else KalooBorder)
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = day.label,
+                                        fontSize = 11.sp,
+                                        color = KalooTextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = KalooSurface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Asistencia Acumulada por Cliente",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = KalooTextPrimary
+                        )
+
+                        if (analytics.topClients.isEmpty()) {
+                            Text("No hay clientes registrados todavía.", color = KalooTextSecondary, fontSize = 13.sp)
+                        } else {
+                            val maxClientDays = (analytics.topClients.maxOfOrNull { it.totalDays } ?: 1).coerceAtLeast(1)
+                            analytics.topClients.forEach { item ->
+                                val barFraction = (item.totalDays.toFloat() / maxClientDays.toFloat()).coerceIn(0.04f, 1f)
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "${item.nombre} (@${item.username})",
+                                            fontSize = 13.sp,
+                                            color = KalooTextPrimary,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = "${item.totalDays} asistencias",
+                                            fontSize = 12.sp,
+                                            color = KalooEmerald,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(10.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(KalooSurfaceVariant)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(if (item.totalDays > 0) barFraction else 0.02f)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (item.totalDays > 0) KalooOrange else KalooBorder)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1222,6 +1567,7 @@ fun RegisterView(
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var roleSelected by remember { mutableStateOf("CLIENTE") }
+    var membresia by remember { mutableStateOf("Mensual") }
     var objetivo by remember { mutableStateOf("Ganar músculo") }
     var pesoText by remember { mutableStateOf("70.0") }
     var alturaText by remember { mutableStateOf("1.70") }
@@ -1235,6 +1581,7 @@ fun RegisterView(
     var isLoading by remember { mutableStateOf(false) }
 
     val objetivos = listOf("Ganar músculo", "Bajar grasa", "Resistencia", "Mantenimiento")
+    val planesMembresia = listOf("Visita", "Semanal", "Mensual", "Anual")
     val isTrainer = roleSelected == "ENTRENADOR"
 
     LaunchedEffect(username, nombre) {
@@ -1418,8 +1765,43 @@ fun RegisterView(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Solo se solicitan objetivo, peso y altura si se registra como Cliente
                 if (!isTrainer) {
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Text(
+                        text = "Tipo de membresía",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = KalooTextSecondary,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        planesMembresia.forEach { plan ->
+                            val selected = membresia == plan
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) KalooOrange.copy(alpha = 0.18f) else KalooSurfaceVariant)
+                                    .border(1.dp, if (selected) KalooOrange else KalooBorder, RoundedCornerShape(10.dp))
+                                    .clickable { membresia = plan }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = plan,
+                                    color = if (selected) KalooOrange else KalooTextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Text(
@@ -1514,7 +1896,8 @@ fun RegisterView(
                                     role = roleSelected,
                                     objetivo = if (isTrainer) "Entrenador" else objetivo,
                                     peso = if (isTrainer) 0.0 else (pesoText.toDoubleOrNull() ?: 70.0),
-                                    altura = if (isTrainer) 0.0 else (alturaText.toDoubleOrNull() ?: 1.70)
+                                    altura = if (isTrainer) 0.0 else (alturaText.toDoubleOrNull() ?: 1.70),
+                                    membresia = membresia
                                 )
                             )
                             isLoading = false
@@ -1553,7 +1936,24 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
     var selectedTab by remember { mutableStateOf(0) }
     var profile by remember { mutableStateOf<KalooUserProfile?>(null) }
     var streak by remember { mutableStateOf<KalooStreakResponse?>(null) }
+    var membership by remember { mutableStateOf<KalooMembershipStatus?>(null) }
     var checkInLoading by remember { mutableStateOf(false) }
+
+    // Planes guardados y enviados por el entrenador
+    var savedPlans by remember { mutableStateOf<List<KalooSavedPlan>>(emptyList()) }
+    var lastAiType by remember { mutableStateOf("DIETA") }
+    var hasGeneratedAi by remember { mutableStateOf(false) }
+    var savingPlanLoading by remember { mutableStateOf(false) }
+    var savePlanFeedback by remember { mutableStateOf("") }
+
+    // Calendario de rutinas (Diciembre 2026 por defecto)
+    var calYear by remember { mutableStateOf(2026) }
+    var calMonth by remember { mutableStateOf(12) }
+    var selectedDateStr by remember { mutableStateOf("2026-12-07") }
+    var calendarRoutines by remember { mutableStateOf<List<KalooCalendarRoutine>>(emptyList()) }
+    var newRoutineTitle by remember { mutableStateOf("") }
+    var newRoutineNotes by remember { mutableStateOf("") }
+    var savingCalLoading by remember { mutableStateOf(false) }
 
     var editNombre by remember { mutableStateOf("") }
     var editObjetivo by remember { mutableStateOf("Mantenimiento") }
@@ -1566,19 +1966,26 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
     var aiLoading by remember { mutableStateOf(false) }
     var customQuestion by remember { mutableStateOf("") }
 
-    // Buzón directo con entrenadores reales
     var trainerQuestion by remember { mutableStateOf("") }
     var sendingTrainerQ by remember { mutableStateOf(false) }
     var trainerQStatus by remember { mutableStateOf("") }
     var myQuestions by remember { mutableStateOf<List<KalooCoachQuestion>>(emptyList()) }
 
-    val tabs = listOf("Inicio", "Coach IA", "Perfil")
+    val tabs = listOf("Inicio", "Calendario", "Coach IA", "Perfil")
     val objetivos = listOf("Ganar músculo", "Bajar grasa", "Resistencia", "Mantenimiento")
 
     suspend fun loadMyQuestions() {
         myQuestions = api.getCoachQuestions().filter {
             it.clientUsername.equals(username, ignoreCase = true)
         }
+    }
+
+    suspend fun loadSavedPlans() {
+        savedPlans = api.getSavedPlans(username)
+    }
+
+    suspend fun loadCalendar() {
+        calendarRoutines = api.getCalendarRoutines(username)
     }
 
     LaunchedEffect(username) {
@@ -1593,6 +2000,9 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
             editNombre = username
         }
         streak = api.getStreak(username)
+        membership = api.getMembership(username)
+        loadSavedPlans()
+        loadCalendar()
         loadMyQuestions()
     }
 
@@ -1606,8 +2016,8 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     tabs.forEachIndexed { index, title ->
                         val isSelected = selectedTab == index
@@ -1628,14 +2038,14 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                     selectedTab = index
                                     profileStatusMsg = ""
                                 }
-                                .padding(vertical = 12.dp),
+                                .padding(vertical = 11.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = title,
                                 color = if (isSelected) KalooEmerald else KalooTextSecondary,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -1653,9 +2063,10 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
             contentAlignment = Alignment.TopCenter
         ) {
             Column(
-                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // Encabezado con racha
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1669,7 +2080,7 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                             color = KalooTextPrimary
                         )
                         Text(
-                            text = "Objetivo: ${profile?.objetivo ?: "Mantenimiento"}",
+                            text = "Objetivo: ${profile?.objetivo ?: "Mantenimiento"} · Plan: ${membership?.plan ?: "Mensual"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = KalooEmerald
                         )
@@ -1688,8 +2099,39 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                     }
                 }
 
+                // Notificación automática cuando falta 1 día o venció la suscripción
+                val notifMsg = membership?.notificationMessage
+                if (!notifMsg.isNullOrBlank()) {
+                    val isExpired = membership?.isExpired == true
+                    val alertColor = if (isExpired) MaterialTheme.colorScheme.error else KalooOrange
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = alertColor.copy(alpha = 0.18f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, alertColor, RoundedCornerShape(14.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = if (isExpired) "SUSCRIPCIÓN VENCIDA" else "RECORDATORIO DE SUSCRIPCIÓN",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = alertColor
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = notifMsg,
+                                fontSize = 13.sp,
+                                color = KalooTextPrimary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
                 when (selectedTab) {
                     0 -> {
+                        // TAB 0: INICIO (Racha + Asistente + Planes recientes recibidos/guardados)
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = KalooSurface)
@@ -1757,6 +2199,7 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                         scope.launch {
                                             checkInLoading = true
                                             val updated = api.checkInStreak(username)
+                                            api.recordAttendance(username)
                                             if (updated != null) streak = updated
                                             checkInLoading = false
                                         }
@@ -1791,17 +2234,20 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                             ) {
                                 Text("Asistente Inteligente Kaloo", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 Text(
-                                    "Obtén una rutina o plan nutricional diseñado con IA para tus datos físicos.",
+                                    "Genera y guarda tu rutina o dieta personalizada con IA.",
                                     fontSize = 13.sp,
                                     color = KalooTextSecondary
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Button(
                                         onClick = {
-                                            selectedTab = 1
+                                            selectedTab = 2
+                                            lastAiType = "RUTINA"
+                                            savePlanFeedback = ""
                                             scope.launch {
                                                 aiLoading = true
                                                 aiResponse = api.askAi(username, "rutina").respuesta
+                                                hasGeneratedAi = true
                                                 aiLoading = false
                                             }
                                         },
@@ -1812,10 +2258,13 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                     }
                                     OutlinedButton(
                                         onClick = {
-                                            selectedTab = 1
+                                            selectedTab = 2
+                                            lastAiType = "DIETA"
+                                            savePlanFeedback = ""
                                             scope.launch {
                                                 aiLoading = true
                                                 aiResponse = api.askAi(username, "dieta").respuesta
+                                                hasGeneratedAi = true
                                                 aiLoading = false
                                             }
                                         },
@@ -1827,9 +2276,348 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                 }
                             }
                         }
+
+                        // Resumen rápido de suscripción
+                        membership?.let { mem ->
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = KalooSurface)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(18.dp).fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text("Membresía ${mem.plan}", fontWeight = FontWeight.Bold, color = KalooTextPrimary)
+                                        Text("Vence: ${mem.endDate}", fontSize = 12.sp, color = KalooTextSecondary)
+                                    }
+                                    Text(
+                                        text = if (mem.daysRemaining < 0) "Vencida" else "${mem.daysRemaining} días restantes",
+                                        color = if (mem.isExpiringSoon || mem.isExpired) KalooOrange else KalooEmerald,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     1 -> {
+                        // TAB 1: CALENDARIO DE RUTINAS
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = KalooSurface)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (calMonth == 1) {
+                                                calMonth = 12
+                                                calYear -= 1
+                                            } else {
+                                                calMonth -= 1
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("<", color = KalooEmerald, fontWeight = FontWeight.Bold)
+                                    }
+                                    Text(
+                                        text = "${monthNameEs(calMonth)} $calYear",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 17.sp,
+                                        color = KalooTextPrimary
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (calMonth == 12) {
+                                                calMonth = 1
+                                                calYear += 1
+                                            } else {
+                                                calMonth += 1
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(">", color = KalooEmerald, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+
+                                // Encabezado días de semana
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    listOf("L", "M", "X", "J", "V", "S", "D").forEach { d ->
+                                        Text(
+                                            text = d,
+                                            modifier = Modifier.weight(1f),
+                                            textAlign = TextAlign.Center,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = KalooTextSecondary
+                                        )
+                                    }
+                                }
+
+                                val totalDays = daysInMonth(calYear, calMonth)
+                                val offset = firstDayOfWeekMondayZero(calYear, calMonth)
+                                val totalCells = offset + totalDays
+                                val rows = (totalCells + 6) / 7
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for (r in 0 until rows) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            for (c in 0 until 7) {
+                                                val cellIndex = r * 7 + c
+                                                val dayNum = cellIndex - offset + 1
+                                                if (dayNum in 1..totalDays) {
+                                                    val iso = formatIsoDate(calYear, calMonth, dayNum)
+                                                    val isSelected = selectedDateStr == iso
+                                                    val dayEntries = calendarRoutines.filter { it.dateStr == iso }
+                                                    val hasRoutine = dayEntries.isNotEmpty()
+                                                    val allDone = hasRoutine && dayEntries.all { it.completed }
+
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(42.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(
+                                                                when {
+                                                                    isSelected -> KalooEmerald.copy(alpha = 0.25f)
+                                                                    hasRoutine -> KalooSurfaceVariant
+                                                                    else -> Color.Transparent
+                                                                }
+                                                            )
+                                                            .border(
+                                                                1.dp,
+                                                                when {
+                                                                    isSelected -> KalooEmerald
+                                                                    hasRoutine -> KalooOrange.copy(alpha = 0.6f)
+                                                                    else -> KalooBorder.copy(alpha = 0.4f)
+                                                                },
+                                                                RoundedCornerShape(10.dp)
+                                                            )
+                                                            .clickable { selectedDateStr = iso },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                            Text(
+                                                                text = "$dayNum",
+                                                                fontSize = 13.sp,
+                                                                fontWeight = if (isSelected || hasRoutine) FontWeight.Bold else FontWeight.Normal,
+                                                                color = if (isSelected) KalooEmerald else KalooTextPrimary
+                                                            )
+                                                            if (hasRoutine) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(6.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(if (allDone) KalooEmerald else KalooOrange)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    Spacer(modifier = Modifier.weight(1f).height(42.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Detalle y formulario del día seleccionado
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = KalooSurface)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Rutinas para el $selectedDateStr",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    color = KalooEmerald
+                                )
+
+                                val routinesForDay = calendarRoutines.filter { it.dateStr == selectedDateStr }
+                                if (routinesForDay.isEmpty()) {
+                                    Text(
+                                        text = "No tienes rutinas agendadas este día. Agrega una abajo:",
+                                        fontSize = 13.sp,
+                                        color = KalooTextSecondary
+                                    )
+                                } else {
+                                    routinesForDay.forEach { entry ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(KalooSurfaceVariant)
+                                                .padding(12.dp)
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = entry.routineTitle,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (entry.completed) KalooEmerald else KalooTextPrimary
+                                                    )
+                                                    Text(
+                                                        text = if (entry.completed) "Completada" else "Pendiente",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (entry.completed) KalooEmerald else KalooOrange
+                                                    )
+                                                }
+                                                if (entry.notes.isNotBlank()) {
+                                                    Text(entry.notes, fontSize = 12.sp, color = KalooTextSecondary)
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                api.toggleCalendarRoutine(entry.id)
+                                                                loadCalendar()
+                                                            }
+                                                        },
+                                                        shape = RoundedCornerShape(8.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = if (entry.completed) "Desmarcar" else "Marcar completada",
+                                                            color = KalooEmerald,
+                                                            fontSize = 11.sp
+                                                        )
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                api.deleteCalendarRoutine(entry.id)
+                                                                loadCalendar()
+                                                            }
+                                                        },
+                                                        shape = RoundedCornerShape(8.dp)
+                                                    ) {
+                                                        Text("Quitar", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Accesos rápidos de grupos musculares
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf("Pecho/Tríceps", "Espalda/Bíceps", "Pierna", "Cardio").forEach { preset ->
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { newRoutineTitle = preset },
+                                            color = KalooSurfaceVariant
+                                        ) {
+                                            Text(
+                                                text = preset,
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                                fontSize = 11.sp,
+                                                color = KalooEmerald,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = newRoutineTitle,
+                                    onValueChange = { newRoutineTitle = it },
+                                    label = { Text("Nombre de la rutina (ej. Pierna y Glúteo)") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = newRoutineNotes,
+                                    onValueChange = { newRoutineNotes = it },
+                                    label = { Text("Ejercicios o notas (opcional)") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                // Botón para importar la última rutina guardada si existe
+                                val savedRoutines = savedPlans.filter { it.tipo == "RUTINA" }
+                                if (savedRoutines.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val latest = savedRoutines.first()
+                                            newRoutineTitle = latest.title
+                                            newRoutineNotes = latest.content
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Cargar última rutina guardada (${savedRoutines.first().title})", color = KalooOrange, fontSize = 12.sp)
+                                    }
+                                }
+
+                                Button(
+                                    onClick = {
+                                        if (newRoutineTitle.isNotBlank()) {
+                                            savingCalLoading = true
+                                            scope.launch {
+                                                val ok = api.saveCalendarRoutine(
+                                                    KalooSaveCalendarRequest(
+                                                        username = username,
+                                                        dateStr = selectedDateStr,
+                                                        routineTitle = newRoutineTitle,
+                                                        notes = newRoutineNotes
+                                                    )
+                                                )
+                                                savingCalLoading = false
+                                                if (ok) {
+                                                    newRoutineTitle = ""
+                                                    newRoutineNotes = ""
+                                                    loadCalendar()
+                                                }
+                                            }
+                                        }
+                                    },
+                                    enabled = !savingCalLoading && newRoutineTitle.isNotBlank(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Text(
+                                        if (savingCalLoading) "Guardando..." else "Agregar rutina al $selectedDateStr",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    2 -> {
+                        // TAB 2: COACH IA + GUARDAR DIETAS/RUTINAS + PLANES DEL ENTRENADOR
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = KalooSurface)
@@ -1843,9 +2631,12 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Button(
                                         onClick = {
+                                            lastAiType = "RUTINA"
+                                            savePlanFeedback = ""
                                             scope.launch {
                                                 aiLoading = true
                                                 aiResponse = api.askAi(username, "rutina").respuesta
+                                                hasGeneratedAi = true
                                                 aiLoading = false
                                             }
                                         },
@@ -1857,9 +2648,12 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                     }
                                     OutlinedButton(
                                         onClick = {
+                                            lastAiType = "DIETA"
+                                            savePlanFeedback = ""
                                             scope.launch {
                                                 aiLoading = true
                                                 aiResponse = api.askAi(username, "dieta").respuesta
+                                                hasGeneratedAi = true
                                                 aiLoading = false
                                             }
                                         },
@@ -1882,9 +2676,12 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                 Button(
                                     onClick = {
                                         if (customQuestion.isNotBlank()) {
+                                            lastAiType = "CONSULTA"
+                                            savePlanFeedback = ""
                                             scope.launch {
                                                 aiLoading = true
                                                 aiResponse = api.askAi(username, "consulta", customQuestion).respuesta
+                                                hasGeneratedAi = true
                                                 aiLoading = false
                                             }
                                         }
@@ -1915,10 +2712,157 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                         Text(aiResponse, color = KalooTextPrimary, fontSize = 14.sp, lineHeight = 20.sp)
                                     }
                                 }
+
+                                // Botón para guardar la dieta o rutina recomendada por la IA
+                                if (hasGeneratedAi && !aiLoading) {
+                                    Button(
+                                        onClick = {
+                                            savingPlanLoading = true
+                                            scope.launch {
+                                                val planTitle = when (lastAiType) {
+                                                    "DIETA" -> "Plan de Dieta IA (${profile?.objetivo ?: "Personalizado"})"
+                                                    "RUTINA" -> "Rutina IA (${profile?.objetivo ?: "Personalizada"})"
+                                                    else -> "Recomendación Coach IA"
+                                                }
+                                                val ok = api.savePlan(
+                                                    KalooSavePlanRequest(
+                                                        clientUsername = username,
+                                                        tipo = lastAiType,
+                                                        title = planTitle,
+                                                        content = aiResponse,
+                                                        sender = "Coach IA"
+                                                    )
+                                                )
+                                                savingPlanLoading = false
+                                                if (ok) {
+                                                    savePlanFeedback = "Guardado en 'Mis Dietas y Rutinas'"
+                                                    loadSavedPlans()
+                                                }
+                                            }
+                                        },
+                                        enabled = !savingPlanLoading,
+                                        colors = ButtonDefaults.buttonColors(containerColor = KalooOrange),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                                    ) {
+                                        Text(
+                                            text = if (savingPlanLoading) "Guardando..." else "Guardar esta recomendación",
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+
+                                if (savePlanFeedback.isNotEmpty()) {
+                                    Text(
+                                        text = savePlanFeedback,
+                                        color = KalooEmerald,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
 
-                        // Sección para preguntar directamente a un Entrenador del gimnasio
+                        // Mis Dietas y Rutinas (guardadas + enviadas por el entrenador)
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = KalooSurface)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Mis Dietas y Rutinas Guardadas (${savedPlans.size})",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    color = KalooEmerald
+                                )
+
+                                if (savedPlans.isEmpty()) {
+                                    Text(
+                                        text = "Aún no tienes planes guardados. Genera una dieta/rutina arriba y presiona 'Guardar esta recomendación', o espera a que tu entrenador te envíe un plan.",
+                                        fontSize = 13.sp,
+                                        color = KalooTextSecondary
+                                    )
+                                } else {
+                                    savedPlans.forEach { plan ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(KalooSurfaceVariant)
+                                                .padding(14.dp)
+                                        ) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = plan.title,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 14.sp,
+                                                            color = KalooTextPrimary
+                                                        )
+                                                        Text(
+                                                            text = "Enviado por ${plan.sender} · ${plan.createdAt}",
+                                                            fontSize = 11.sp,
+                                                            color = KalooEmerald
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "Eliminar",
+                                                        color = MaterialTheme.colorScheme.error,
+                                                        fontSize = 11.sp,
+                                                        modifier = Modifier.clickable {
+                                                            scope.launch {
+                                                                api.deleteSavedPlan(plan.id)
+                                                                loadSavedPlans()
+                                                            }
+                                                        }
+                                                    )
+                                                }
+
+                                                if (plan.coachNote.isNotBlank()) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = KalooOrange.copy(alpha = 0.16f),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Column(modifier = Modifier.padding(10.dp)) {
+                                                            Text(
+                                                                text = "Recomendación del entrenador:",
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = KalooOrange
+                                                            )
+                                                            Text(
+                                                                text = plan.coachNote,
+                                                                fontSize = 13.sp,
+                                                                color = KalooTextPrimary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+
+                                                Text(
+                                                    text = plan.content,
+                                                    fontSize = 13.sp,
+                                                    color = KalooTextPrimary,
+                                                    lineHeight = 19.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Consultar a un Entrenador
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = KalooSurface)
@@ -1932,11 +2876,6 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 16.sp,
                                     color = KalooTextPrimary
-                                )
-                                Text(
-                                    text = "Envía una duda técnica o sobre tus ejercicios a los entrenadores de Kaloo.",
-                                    fontSize = 12.sp,
-                                    color = KalooTextSecondary
                                 )
 
                                 OutlinedTextField(
@@ -2015,7 +2954,8 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                         }
                     }
 
-                    2 -> {
+                    3 -> {
+                        // TAB 3: PERFIL Y FICHA FÍSICA
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = KalooSurface)
@@ -2024,7 +2964,28 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                 modifier = Modifier.padding(20.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Text("Ficha Física", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = KalooEmerald)
+                                Text("Ficha Física y Suscripción", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = KalooEmerald)
+
+                                membership?.let { mem ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = KalooSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp)) {
+                                            Text(
+                                                text = "Plan actual: ${mem.plan}",
+                                                fontWeight = FontWeight.Bold,
+                                                color = KalooOrange
+                                            )
+                                            Text(
+                                                text = "Vigencia: ${mem.startDate} al ${mem.endDate} (${mem.daysRemaining} días restantes)",
+                                                fontSize = 12.sp,
+                                                color = KalooTextSecondary
+                                            )
+                                        }
+                                    }
+                                }
 
                                 OutlinedTextField(
                                     value = "@$username",

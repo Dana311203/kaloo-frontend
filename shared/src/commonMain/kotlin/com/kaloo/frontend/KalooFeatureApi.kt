@@ -17,7 +17,8 @@ data class KalooRegisterRequest(
     val role: String = "CLIENTE",
     val objetivo: String = "Mantenimiento",
     val peso: Double = 70.0,
-    val altura: Double = 1.70
+    val altura: Double = 1.70,
+    val membresia: String = "Mensual"
 )
 
 @Serializable
@@ -29,6 +30,90 @@ data class KalooBasicResponse(
 )
 
 @Serializable
+data class KalooMembershipStatus(
+    val username: String,
+    val plan: String,
+    val startDate: String,
+    val endDate: String,
+    val daysRemaining: Long,
+    val isExpiringSoon: Boolean,
+    val isExpired: Boolean,
+    val notificationMessage: String? = null
+)
+
+@Serializable
+data class KalooRenewMembershipRequest(
+    val username: String,
+    val plan: String
+)
+
+@Serializable
+data class KalooSavedPlan(
+    val id: Int,
+    val clientUsername: String,
+    val tipo: String,
+    val title: String,
+    val content: String,
+    val coachNote: String = "",
+    val sender: String = "Coach IA",
+    val createdAt: String = ""
+)
+
+@Serializable
+data class KalooSavePlanRequest(
+    val clientUsername: String,
+    val tipo: String,
+    val title: String,
+    val content: String,
+    val coachNote: String = "",
+    val sender: String = "Coach IA"
+)
+
+@Serializable
+data class KalooDeleteIdRequest(val id: Int)
+
+@Serializable
+data class KalooCalendarRoutine(
+    val id: Int,
+    val username: String,
+    val dateStr: String,
+    val routineTitle: String,
+    val notes: String,
+    val completed: Boolean
+)
+
+@Serializable
+data class KalooSaveCalendarRequest(
+    val username: String,
+    val dateStr: String,
+    val routineTitle: String,
+    val notes: String = ""
+)
+
+@Serializable
+data class KalooAttendanceDayMetric(
+    val dateStr: String,
+    val label: String,
+    val count: Int
+)
+
+@Serializable
+data class KalooClientAttendanceMetric(
+    val username: String,
+    val nombre: String,
+    val totalDays: Int
+)
+
+@Serializable
+data class KalooAdminAnalytics(
+    val last7Days: List<KalooAttendanceDayMetric> = emptyList(),
+    val topClients: List<KalooClientAttendanceMetric> = emptyList(),
+    val activeMemberships: Int = 0,
+    val expiringSoonMemberships: Int = 0,
+    val expiredMemberships: Int = 0
+)
+
+@Serializable
 data class KalooAdminUser(
     val id: Int,
     val username: String,
@@ -36,7 +121,10 @@ data class KalooAdminUser(
     val role: String,
     val objetivo: String,
     val peso: Double,
-    val altura: Double
+    val altura: Double,
+    val membershipPlan: String = "Mensual",
+    val membershipEndDate: String = "",
+    val daysRemaining: Long = 30
 )
 
 @Serializable
@@ -192,6 +280,119 @@ class KalooFeatureApi {
             res.success
         } catch (_: Exception) {
             false
+        }
+    }
+
+    suspend fun getMembership(username: String): KalooMembershipStatus? {
+        return try {
+            client.get("$baseUrl/api/membership/$username").body()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun renewMembership(username: String, plan: String): KalooMembershipStatus? {
+        return try {
+            client.post("$baseUrl/api/membership/renew") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooRenewMembershipRequest(username, plan))
+            }.body()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun getSavedPlans(username: String): List<KalooSavedPlan> {
+        return try {
+            client.get("$baseUrl/api/plans/$username").body()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun savePlan(req: KalooSavePlanRequest): Boolean {
+        return try {
+            val res: KalooBasicResponse = client.post("$baseUrl/api/plans/save") {
+                contentType(ContentType.Application.Json)
+                setBody(req)
+            }.body()
+            res.success
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun deleteSavedPlan(id: Int): Boolean {
+        return try {
+            val res: KalooBasicResponse = client.post("$baseUrl/api/plans/delete") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooDeleteIdRequest(id))
+            }.body()
+            res.success
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun getCalendarRoutines(username: String): List<KalooCalendarRoutine> {
+        return try {
+            client.get("$baseUrl/api/calendar/$username").body()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun saveCalendarRoutine(req: KalooSaveCalendarRequest): Boolean {
+        return try {
+            val res: KalooBasicResponse = client.post("$baseUrl/api/calendar/save") {
+                contentType(ContentType.Application.Json)
+                setBody(req)
+            }.body()
+            res.success
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun toggleCalendarRoutine(id: Int): Boolean {
+        return try {
+            val res: KalooBasicResponse = client.post("$baseUrl/api/calendar/toggle") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooDeleteIdRequest(id))
+            }.body()
+            res.success
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun deleteCalendarRoutine(id: Int): Boolean {
+        return try {
+            val res: KalooBasicResponse = client.post("$baseUrl/api/calendar/delete") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooDeleteIdRequest(id))
+            }.body()
+            res.success
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun recordAttendance(username: String) {
+        try {
+            client.post("$baseUrl/api/attendance/checkin") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooDeleteUserRequest(username))
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun getAdminAnalytics(): KalooAdminAnalytics {
+        return try {
+            client.get("$baseUrl/api/admin/analytics").body()
+        } catch (_: Exception) {
+            KalooAdminAnalytics()
         }
     }
 
