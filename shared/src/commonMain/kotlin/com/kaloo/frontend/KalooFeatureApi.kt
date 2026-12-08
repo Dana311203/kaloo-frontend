@@ -14,9 +14,10 @@ data class KalooRegisterRequest(
     val username: String,
     val password: String,
     val nombre: String,
-    val objetivo: String,
-    val peso: Double,
-    val altura: Double
+    val role: String = "CLIENTE",
+    val objetivo: String = "Mantenimiento",
+    val peso: Double = 70.0,
+    val altura: Double = 1.70
 )
 
 @Serializable
@@ -25,6 +26,53 @@ data class KalooBasicResponse(
     val username: String? = null,
     val role: String? = null,
     val message: String? = null
+)
+
+@Serializable
+data class KalooAdminUser(
+    val id: Int,
+    val username: String,
+    val nombre: String,
+    val role: String,
+    val objetivo: String,
+    val peso: Double,
+    val altura: Double
+)
+
+@Serializable
+data class KalooUpdateRoleRequest(
+    val username: String,
+    val role: String
+)
+
+@Serializable
+data class KalooDeleteUserRequest(
+    val username: String
+)
+
+@Serializable
+data class KalooCoachQuestion(
+    val id: String,
+    val clientUsername: String,
+    val clientName: String,
+    val question: String,
+    val answer: String? = null,
+    val answeredBy: String? = null,
+    val createdAt: String
+)
+
+@Serializable
+data class KalooCreateQuestionRequest(
+    val clientUsername: String,
+    val clientName: String,
+    val question: String
+)
+
+@Serializable
+data class KalooReplyQuestionRequest(
+    val questionId: String,
+    val coachUsername: String,
+    val answer: String
 )
 
 @Serializable
@@ -112,6 +160,70 @@ class KalooFeatureApi {
                 ignoreUnknownKeys = true
                 isLenient = true
             })
+        }
+    }
+
+    suspend fun getAllUsers(): List<KalooAdminUser> {
+        return try {
+            client.get("$baseUrl/api/admin/users").body()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun updateUserRole(username: String, newRole: String): Boolean {
+        return try {
+            val res: KalooBasicResponse = client.post("$baseUrl/api/admin/users/role") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooUpdateRoleRequest(username, newRole))
+            }.body()
+            res.success
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun deleteUser(username: String): Boolean {
+        return try {
+            val res: KalooBasicResponse = client.post("$baseUrl/api/admin/users/delete") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooDeleteUserRequest(username))
+            }.body()
+            res.success
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun getCoachQuestions(): List<KalooCoachQuestion> {
+        return try {
+            client.get("$baseUrl/api/coach/questions").body()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun sendCoachQuestion(clientUsername: String, clientName: String, question: String): Boolean {
+        return try {
+            client.post("$baseUrl/api/coach/questions") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooCreateQuestionRequest(clientUsername, clientName, question))
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun replyCoachQuestion(questionId: String, coachUsername: String, answer: String): Boolean {
+        return try {
+            val res: KalooBasicResponse = client.post("$baseUrl/api/coach/questions/reply") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooReplyQuestionRequest(questionId, coachUsername, answer))
+            }.body()
+            res.success
+        } catch (_: Exception) {
+            false
         }
     }
 
