@@ -179,6 +179,13 @@ fun LoginView(
                     color = KalooTextSecondary,
                     textAlign = TextAlign.Center
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Dana",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = KalooTextSecondary,
+                    textAlign = TextAlign.Center
+                )
 
                 Spacer(modifier = Modifier.height(20.dp))
 
