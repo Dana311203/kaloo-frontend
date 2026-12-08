@@ -14,15 +14,19 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            // Recibimos la acción de éxito desde App y se la pasamos al lector
-            App(onBiometricRequest = { accionExito ->
-                mostrarLectorBiometrico(onSuccess = accionExito)
+            // App() recibe onBiometricAction(action, username, role, onSuccess, onError):
+            // al autenticarse la huella, devolvemos el usuario/rol que ya traía la acción.
+            App(onBiometricAction = { _, username, role, onSuccess, onError ->
+                mostrarLectorBiometrico(
+                    onSuccess = { onSuccess(username, role) },
+                    onError = { mensaje -> onError(mensaje) }
+                )
             })
         }
     }
 
-    // Agregamos el parámetro onSuccess
-    private fun mostrarLectorBiometrico(onSuccess: () -> Unit) {
+    // Agregamos los parámetros onSuccess y onError
+    private fun mostrarLectorBiometrico(onSuccess: () -> Unit, onError: (String) -> Unit) {
         val executor: Executor = ContextCompat.getMainExecutor(this)
 
         val biometricPrompt = BiometricPrompt(this, executor,
@@ -30,6 +34,7 @@ class MainActivity : FragmentActivity() {
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
                     Toast.makeText(applicationContext, "Error: $errString", Toast.LENGTH_SHORT).show()
+                    onError("Error de autenticación: $errString")
                 }
 
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
