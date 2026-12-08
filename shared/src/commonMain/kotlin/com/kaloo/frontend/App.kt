@@ -19,6 +19,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 sealed class Screen {
@@ -27,6 +28,20 @@ sealed class Screen {
     data class Admin(val username: String) : Screen()
     data class Coach(val username: String) : Screen()
     data class Client(val username: String) : Screen()
+}
+
+private fun buildLocalUsernameSuggestion(fullName: String): String {
+    val map = mapOf(
+        'á' to 'a', 'é' to 'e', 'í' to 'i', 'ó' to 'o', 'ú' to 'u',
+        'ü' to 'u', 'ñ' to 'n'
+    )
+    return fullName.trim()
+        .lowercase()
+        .map { map[it] ?: it }
+        .joinToString("")
+        .replace("\\s+".toRegex(), ".")
+        .filter { it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '_' }
+        .trim('.')
 }
 
 @Composable
@@ -189,16 +204,46 @@ fun RegisterView(
     val featureApi = remember { KalooFeatureApi() }
     val scope = rememberCoroutineScope()
 
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
     var nombre by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var userEditedUsername by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
     var objetivo by remember { mutableStateOf("Ganar músculo") }
     var pesoText by remember { mutableStateOf("70.0") }
     var alturaText by remember { mutableStateOf("1.70") }
+
+    var isUsernameAvailable by remember { mutableStateOf<Boolean?>(null) }
+    var usernameStatusText by remember { mutableStateOf("") }
+    var suggestedUsername by remember { mutableStateOf("") }
+    var isCheckingUser by remember { mutableStateOf(false) }
+
     var errorMessage by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
 
     val objetivos = listOf("Ganar músculo", "Bajar grasa", "Resistencia", "Mantenimiento")
+
+    // Valida disponibilidad y pide sugerencia única al backend con pequeño debounce
+    LaunchedEffect(username, nombre) {
+        if (username.isBlank() && nombre.isBlank()) {
+            isUsernameAvailable = null
+            usernameStatusText = ""
+            suggestedUsername = ""
+            return@LaunchedEffect
+        }
+        isCheckingUser = true
+        delay(350)
+        val res = featureApi.checkUsername(username, nombre)
+        isCheckingUser = false
+        if (res != null) {
+            isUsernameAvailable = res.available
+            usernameStatusText = res.message
+            suggestedUsername = res.suggestion
+            // Si el usuario no lo editó a mano y el autogenerado estaba ocupado, aplica el único sugerido
+            if (!userEditedUsername && !res.available && res.suggestion.isNotBlank()) {
+                username = res.suggestion
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -232,7 +277,12 @@ fun RegisterView(
 
                 OutlinedTextField(
                     value = nombre,
-                    onValueChange = { nombre = it },
+                    onValueChange = { nuevoNombre ->
+                        nombre = nuevoNombre
+                        if (!userEditedUsername) {
+                            username = buildLocalUsernameSuggestion(nuevoNombre)
+                        }
+                    },
                     label = { Text("Nombre completo") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -242,12 +292,62 @@ fun RegisterView(
 
                 OutlinedTextField(
                     value = username,
-                    onValueChange = { username = it },
-                    label = { Text("Usuario") },
+                    onValueChange = { nuevoUsuario ->
+                        userEditedUsername = true
+                        username = nuevoUsuario.filter { !it.isWhitespace() }
+                    },
+                    label = { Text("Usuario (único)") },
+                    isError = isUsernameAvailable == false && username.isNotBlank(),
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // Indicador de disponibilidad y recomendación clickable
+                if (username.isNotBlank() || suggestedUsername.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = when {
+                                isCheckingUser -> "Verificando disponibilidad..."
+                                usernameStatusText.isNotBlank() -> usernameStatusText
+                                else -> ""
+                            },
+                            fontSize = 12.sp,
+                            color = when {
+                                isCheckingUser -> KalooTextSecondary
+                                isUsernameAvailable == true -> KalooEmerald
+                                isUsernameAvailable == false -> MaterialTheme.colorScheme.error
+                                else -> KalooTextSecondary
+                            }
+                        )
+
+                        if (suggestedUsername.isNotBlank() && suggestedUsername != username) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        username = suggestedUsername
+                                        userEditedUsername = false
+                                    },
+                                color = KalooEmerald.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "Usar: $suggestedUsername",
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    color = KalooEmerald,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
 
                 OutlinedTextField(
@@ -333,6 +433,12 @@ fun RegisterView(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
+                val canSubmit = !isLoading &&
+                        !isCheckingUser &&
+                        username.isNotBlank() &&
+                        password.isNotBlank() &&
+                        isUsernameAvailable != false
+
                 Button(
                     onClick = {
                         scope.launch {
@@ -356,7 +462,7 @@ fun RegisterView(
                             }
                         }
                     },
-                    enabled = !isLoading,
+                    enabled = canSubmit,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(50.dp)
                 ) {
@@ -386,14 +492,32 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
     var streak by remember { mutableStateOf<KalooStreakResponse?>(null) }
     var checkInLoading by remember { mutableStateOf(false) }
 
+    // Estados de edición de Perfil
+    var editNombre by remember { mutableStateOf("") }
+    var editObjetivo by remember { mutableStateOf("Mantenimiento") }
+    var editPesoText by remember { mutableStateOf("70.0") }
+    var editAlturaText by remember { mutableStateOf("1.70") }
+    var isSavingProfile by remember { mutableStateOf(false) }
+    var profileStatusMsg by remember { mutableStateOf("") }
+
     var aiResponse by remember { mutableStateOf("Selecciona 'Rutina de Hoy' o 'Plan de Dieta' para recibir recomendaciones basadas en tu perfil.") }
     var aiLoading by remember { mutableStateOf(false) }
     var customQuestion by remember { mutableStateOf("") }
 
     val tabs = listOf("Inicio", "Coach IA", "Perfil")
+    val objetivos = listOf("Ganar músculo", "Bajar grasa", "Resistencia", "Mantenimiento")
 
     LaunchedEffect(username) {
-        profile = api.getProfile(username)
+        val loaded = api.getProfile(username)
+        profile = loaded
+        if (loaded != null) {
+            editNombre = loaded.nombre
+            editObjetivo = loaded.objetivo
+            editPesoText = loaded.peso.toString()
+            editAlturaText = loaded.altura.toString()
+        } else {
+            editNombre = username
+        }
         streak = api.getStreak(username)
     }
 
@@ -425,7 +549,10 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                     color = if (isSelected) KalooEmerald else Color.Transparent,
                                     shape = RoundedCornerShape(12.dp)
                                 )
-                                .clickable { selectedTab = index }
+                                .clickable {
+                                    selectedTab = index
+                                    profileStatusMsg = ""
+                                }
                                 .padding(vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -518,7 +645,6 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                     }
                                 }
 
-                                // Días de la semana L M X J V S D
                                 val weekDays = streak?.week ?: listOf("L", "M", "X", "J", "V", "S", "D").map {
                                     KalooStreakDay(it, "", false)
                                 }
@@ -582,7 +708,6 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                             }
                         }
 
-                        // Accesos rápidos al Coach IA
                         Card(
                             shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = KalooSurface)
@@ -722,7 +847,7 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                         }
                     }
 
-                    // TAB 2: PERFIL
+                    // TAB 2: PERFIL EDITABLE (EXCEPTO USUARIO ÚNICO)
                     2 -> {
                         Card(
                             shape = RoundedCornerShape(20.dp),
@@ -733,12 +858,147 @@ fun KalooMemberDashboard(username: String, onLogout: () -> Unit) {
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Text("Ficha Física", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = KalooEmerald)
-                                Text("Usuario: @$username", color = KalooTextSecondary)
-                                Text("Nombre: ${profile?.nombre ?: username}", color = KalooTextPrimary)
-                                Text("Objetivo: ${profile?.objetivo ?: "Mantenimiento"}", color = KalooTextPrimary)
-                                Text("Peso: ${profile?.peso ?: 70.0} kg · Altura: ${profile?.altura ?: 1.70} m", color = KalooTextPrimary)
 
-                                Spacer(modifier = Modifier.height(8.dp))
+                                // Usuario único de solo lectura
+                                OutlinedTextField(
+                                    value = "@$username",
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    enabled = false,
+                                    label = { Text("Usuario (único, no editable)") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = editNombre,
+                                    onValueChange = {
+                                        editNombre = it
+                                        profileStatusMsg = ""
+                                    },
+                                    label = { Text("Nombre completo") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Text(
+                                    text = "Objetivo principal",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = KalooTextSecondary
+                                )
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    objetivos.chunked(2).forEach { rowItems ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            rowItems.forEach { item ->
+                                                val selected = editObjetivo == item
+                                                Surface(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clickable {
+                                                            editObjetivo = item
+                                                            profileStatusMsg = ""
+                                                        }
+                                                        .border(
+                                                            1.dp,
+                                                            if (selected) KalooEmerald else KalooBorder,
+                                                            RoundedCornerShape(10.dp)
+                                                        ),
+                                                    color = if (selected) KalooEmerald.copy(alpha = 0.18f) else KalooSurfaceVariant
+                                                ) {
+                                                    Text(
+                                                        text = item,
+                                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                                        color = if (selected) KalooEmerald else KalooTextPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = editPesoText,
+                                        onValueChange = {
+                                            editPesoText = it
+                                            profileStatusMsg = ""
+                                        },
+                                        label = { Text("Peso (kg)") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = editAlturaText,
+                                        onValueChange = {
+                                            editAlturaText = it
+                                            profileStatusMsg = ""
+                                        },
+                                        label = { Text("Altura (m)") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                if (profileStatusMsg.isNotEmpty()) {
+                                    Text(
+                                        text = profileStatusMsg,
+                                        color = if (profileStatusMsg.startsWith("Error")) MaterialTheme.colorScheme.error else KalooEmerald,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            isSavingProfile = true
+                                            profileStatusMsg = ""
+                                            val updated = api.updateProfile(
+                                                KalooUpdateProfileRequest(
+                                                    username = username,
+                                                    nombre = editNombre,
+                                                    objetivo = editObjetivo,
+                                                    peso = editPesoText.toDoubleOrNull() ?: 70.0,
+                                                    altura = editAlturaText.toDoubleOrNull() ?: 1.70
+                                                )
+                                            )
+                                            isSavingProfile = false
+                                            if (updated != null) {
+                                                profile = updated
+                                                editNombre = updated.nombre
+                                                editObjetivo = updated.objetivo
+                                                editPesoText = updated.peso.toString()
+                                                editAlturaText = updated.altura.toString()
+                                                profileStatusMsg = "Cambios guardados correctamente"
+                                            } else {
+                                                profileStatusMsg = "Error al guardar los cambios"
+                                            }
+                                        }
+                                    },
+                                    enabled = !isSavingProfile,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Text(
+                                        if (isSavingProfile) "Guardando..." else "Guardar cambios",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(4.dp))
 
                                 OutlinedButton(
                                     onClick = onLogout,
