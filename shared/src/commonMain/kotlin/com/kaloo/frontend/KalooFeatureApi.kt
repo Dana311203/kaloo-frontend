@@ -14,6 +14,7 @@ data class KalooRegisterRequest(
     val username: String,
     val password: String,
     val nombre: String,
+    val role: String = "CLIENTE",
     val objetivo: String,
     val peso: Double,
     val altura: Double
@@ -25,6 +26,28 @@ data class KalooBasicResponse(
     val username: String? = null,
     val role: String? = null,
     val message: String? = null
+)
+
+@Serializable
+data class KalooAdminUser(
+    val id: Int,
+    val username: String,
+    val nombre: String,
+    val role: String,
+    val objetivo: String,
+    val peso: Double,
+    val altura: Double
+)
+
+@Serializable
+data class KalooUpdateRoleRequest(
+    val username: String,
+    val role: String
+)
+
+@Serializable
+data class KalooDeleteUserRequest(
+    val username: String
 )
 
 @Serializable
@@ -112,6 +135,38 @@ class KalooFeatureApi {
                 ignoreUnknownKeys = true
                 isLenient = true
             })
+        }
+    }
+
+    suspend fun getAllUsers(): List<KalooAdminUser> {
+        return try {
+            client.get("$baseUrl/api/admin/users").body()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun updateUserRole(username: String, newRole: String): Boolean {
+        return try {
+            val res: KalooBasicResponse = client.post("$baseUrl/api/admin/users/role") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooUpdateRoleRequest(username, newRole))
+            }.body()
+            res.success
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun deleteUser(username: String): Boolean {
+        return try {
+            val res: KalooBasicResponse = client.post("$baseUrl/api/admin/users/delete") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooDeleteUserRequest(username))
+            }.body()
+            res.success
+        } catch (_: Exception) {
+            false
         }
     }
 

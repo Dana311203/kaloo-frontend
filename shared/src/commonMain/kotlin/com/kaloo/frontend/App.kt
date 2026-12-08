@@ -64,24 +64,25 @@ fun App(onBiometricRequest: (onSuccess: () -> Unit) -> Unit = {}) {
                     },
                     onGoToRegister = { currentScreen = Screen.Register },
                     onGoToRecover = { currentScreen = Screen.Recover },
-                    onLoginSuccess = { username, role ->
-                        currentScreen = when (role?.uppercase()) {
-                            "ADMINISTRADOR", "ADMIN" -> Screen.Admin(username)
-                            "ENTRENADOR", "COACH" -> Screen.Coach(username)
+                    onLoginSuccess = { username, role, loginAsCoach ->
+                        currentScreen = when {
+                            loginAsCoach -> Screen.Coach(username)
+                            role?.uppercase() in listOf("ADMINISTRADOR", "ADMIN") -> Screen.Admin(username)
+                            role?.uppercase() in listOf("ENTRENADOR", "COACH") -> Screen.Coach(username)
                             else -> Screen.Client(username)
                         }
                     }
                 )
                 is Screen.Register -> RegisterView(
                     onBackToLogin = { currentScreen = Screen.Login },
-                    onRegisterSuccess = { username ->
-                        currentScreen = Screen.Client(username)
+                    onRegisterSuccess = { username, role ->
+                        currentScreen = if (role == "ENTRENADOR") Screen.Coach(username) else Screen.Client(username)
                     }
                 )
                 is Screen.Recover -> RecoverAccountView(
                     onBackToLogin = { currentScreen = Screen.Login }
                 )
-                is Screen.Admin -> AdminScreen(screen.username) { currentScreen = Screen.Login }
+                is Screen.Admin -> KalooAdminDashboard(screen.username) { currentScreen = Screen.Login }
                 is Screen.Coach -> CoachScreen(screen.username) { currentScreen = Screen.Login }
                 is Screen.Client -> KalooMemberDashboard(screen.username) { currentScreen = Screen.Login }
             }
@@ -94,7 +95,7 @@ fun LoginView(
     onBiometricClick: () -> Unit,
     onGoToRegister: () -> Unit,
     onGoToRecover: () -> Unit,
-    onLoginSuccess: (String, String?) -> Unit
+    onLoginSuccess: (String, String?, Boolean) -> Unit
 ) {
     val api = remember { AuthApi() }
     val scope = rememberCoroutineScope()
@@ -102,6 +103,7 @@ fun LoginView(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var loginAsCoach by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
 
@@ -131,7 +133,45 @@ fun LoginView(
                     color = KalooTextSecondary
                 )
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Selector rápido: Cliente o Entrenador
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val modes = listOf("Cliente / Admin" to false, "Ingresar como Entrenador" to true)
+                    modes.forEach { (label, isCoachMode) ->
+                        val selected = loginAsCoach == isCoachMode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (selected) KalooEmerald.copy(alpha = 0.18f)
+                                    else KalooSurfaceVariant
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) KalooEmerald else KalooBorder,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { loginAsCoach = isCoachMode }
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) KalooEmerald else KalooTextSecondary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
 
                 OutlinedTextField(
                     value = username,
@@ -193,7 +233,7 @@ fun LoginView(
                             isLoading = false
 
                             if (response.success && response.username != null) {
-                                onLoginSuccess(response.username, response.role)
+                                onLoginSuccess(response.username, response.role, loginAsCoach)
                             } else {
                                 errorMessage = response.message ?: "Credenciales inválidas"
                             }
@@ -204,7 +244,11 @@ fun LoginView(
                     modifier = Modifier.fillMaxWidth().height(50.dp)
                 ) {
                     Text(
-                        if (isLoading) "Verificando..." else "Iniciar Sesión",
+                        text = when {
+                            isLoading -> "Verificando..."
+                            loginAsCoach -> "Entrar como Entrenador"
+                            else -> "Iniciar Sesión"
+                        },
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -230,19 +274,250 @@ fun LoginView(
 }
 
 @Composable
+fun KalooAdminDashboard(adminUsername: String, onLogout: () -> Unit) {
+    val api = remember { KalooFeatureApi() }
+    val scope = rememberCoroutineScope()
+
+    var users by remember { mutableStateOf<List<KalooAdminUser>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var actionMessage by remember { mutableStateOf("") }
+
+    fun reloadUsers() {
+        scope.launch {
+            isLoading = true
+            users = api.getAllUsers()
+            isLoading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        reloadUsers()
+    }
+
+    val totalUsers = users.size
+    val totalCoaches = users.count { it.role.uppercase() in listOf("ENTRENADOR", "COACH") }
+    val totalClients = users.count { it.role.uppercase() !in listOf("ADMIN", "ADMINISTRADOR", "ENTRENADOR", "COACH") }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Encabezado
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Panel de Administrador",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = KalooTextPrimary
+                    )
+                    Text(
+                        text = "Bienvenido, @$adminUsername · Base de datos en vivo",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = KalooEmerald
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { reloadUsers() },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Actualizar", color = KalooTextPrimary)
+                    }
+                    Button(
+                        onClick = onLogout,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Salir", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Tarjetas de resumen reales
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = KalooSurface)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Total Usuarios", fontSize = 12.sp, color = KalooTextSecondary)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("$totalUsers", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = KalooTextPrimary)
+                    }
+                }
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = KalooSurface)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Clientes", fontSize = 12.sp, color = KalooTextSecondary)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("$totalClients", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = KalooEmerald)
+                    }
+                }
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = KalooSurface)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Entrenadores", fontSize = 12.sp, color = KalooTextSecondary)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("$totalCoaches", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = KalooOrange)
+                    }
+                }
+            }
+
+            if (actionMessage.isNotEmpty()) {
+                Text(
+                    text = actionMessage,
+                    color = KalooEmerald,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Text(
+                text = "Usuarios Registrados (${users.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = KalooTextPrimary
+            )
+
+            if (isLoading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = KalooEmerald)
+                    Text("Cargando usuarios de Neon...", color = KalooTextSecondary)
+                }
+            } else if (users.isEmpty()) {
+                Text("No hay usuarios registrados todavía.", color = KalooTextSecondary)
+            } else {
+                users.forEach { user ->
+                    val isMainAdmin = user.username.equals("admin", ignoreCase = true)
+                    val isTrainer = user.role.uppercase() in listOf("ENTRENADOR", "COACH")
+
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = KalooSurface),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = user.nombre,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    color = KalooTextPrimary
+                                )
+                                Text(
+                                    text = "@${user.username} · ${user.role.uppercase()} · Objetivo: ${user.objetivo}",
+                                    fontSize = 12.sp,
+                                    color = if (isTrainer) KalooOrange else KalooTextSecondary
+                                )
+                                Text(
+                                    text = "Peso: ${user.peso} kg · Altura: ${user.altura} m",
+                                    fontSize = 12.sp,
+                                    color = KalooTextSecondary
+                                )
+                            }
+
+                            if (!isMainAdmin) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val nextRole = if (isTrainer) "CLIENTE" else "ENTRENADOR"
+                                            scope.launch {
+                                                val ok = api.updateUserRole(user.username, nextRole)
+                                                if (ok) {
+                                                    actionMessage = "@${user.username} ahora es $nextRole"
+                                                    reloadUsers()
+                                                }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isTrainer) "Hacer Cliente" else "Hacer Entrenador",
+                                            color = KalooEmerald,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                val ok = api.deleteUser(user.username)
+                                                if (ok) {
+                                                    actionMessage = "Usuario @${user.username} eliminado"
+                                                    reloadUsers()
+                                                }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.error
+                                        ),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Eliminar", color = Color.White, fontSize = 12.sp)
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = KalooEmerald.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = "Principal",
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        color = KalooEmerald,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun RecoverAccountView(onBackToLogin: () -> Unit) {
     val api = remember { KalooFeatureApi() }
     val scope = rememberCoroutineScope()
 
-    var mode by remember { mutableStateOf(0) } // 0 = Restablecer contraseña, 1 = Olvidé mi usuario
+    var mode by remember { mutableStateOf(0) }
 
-    // Estados para restablecer contraseña
     var resetUser by remember { mutableStateOf("") }
     var resetNombre by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
     var newPassVisible by remember { mutableStateOf(false) }
 
-    // Estados para recuperar usuario
     var recoverNombre by remember { mutableStateOf("") }
     var foundUsernames by remember { mutableStateOf<List<String>>(emptyList()) }
 
@@ -282,7 +557,6 @@ fun RecoverAccountView(onBackToLogin: () -> Unit) {
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Selector de modo
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -513,7 +787,7 @@ fun RecoverAccountView(onBackToLogin: () -> Unit) {
 @Composable
 fun RegisterView(
     onBackToLogin: () -> Unit,
-    onRegisterSuccess: (String) -> Unit
+    onRegisterSuccess: (String, String) -> Unit
 ) {
     val featureApi = remember { KalooFeatureApi() }
     val scope = rememberCoroutineScope()
@@ -523,6 +797,7 @@ fun RegisterView(
     var userEditedUsername by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var roleSelected by remember { mutableStateOf("CLIENTE") }
     var objetivo by remember { mutableStateOf("Ganar músculo") }
     var pesoText by remember { mutableStateOf("70.0") }
     var alturaText by remember { mutableStateOf("1.70") }
@@ -586,7 +861,43 @@ fun RegisterView(
                     color = KalooTextSecondary
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Selector de tipo de cuenta: Cliente o Entrenador
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("CLIENTE" to "Soy Cliente", "ENTRENADOR" to "Soy Entrenador").forEach { (roleCode, label) ->
+                        val selected = roleSelected == roleCode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (selected) KalooEmerald.copy(alpha = 0.18f)
+                                    else KalooSurfaceVariant
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) KalooEmerald else KalooBorder,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { roleSelected = roleCode }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) KalooEmerald else KalooTextSecondary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 OutlinedTextField(
                     value = nombre,
@@ -772,6 +1083,7 @@ fun RegisterView(
                                     username = username,
                                     password = password,
                                     nombre = nombre,
+                                    role = roleSelected,
                                     objetivo = objetivo,
                                     peso = pesoText.toDoubleOrNull() ?: 70.0,
                                     altura = alturaText.toDoubleOrNull() ?: 1.70
@@ -779,7 +1091,7 @@ fun RegisterView(
                             )
                             isLoading = false
                             if (res.success) {
-                                onRegisterSuccess(username.trim())
+                                onRegisterSuccess(username.trim(), res.role ?: roleSelected)
                             } else {
                                 errorMessage = res.message ?: "No se pudo completar el registro"
                             }
