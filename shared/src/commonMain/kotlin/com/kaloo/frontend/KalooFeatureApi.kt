@@ -37,6 +37,22 @@ data class KalooUserProfile(
 )
 
 @Serializable
+data class KalooUpdateProfileRequest(
+    val username: String,
+    val nombre: String,
+    val objetivo: String,
+    val peso: Double,
+    val altura: Double
+)
+
+@Serializable
+data class KalooUsernameAvailability(
+    val available: Boolean,
+    val suggestion: String,
+    val message: String
+)
+
+@Serializable
 data class KalooStreakRequest(val username: String)
 
 @Serializable
@@ -82,6 +98,17 @@ class KalooFeatureApi {
         }
     }
 
+    suspend fun checkUsername(username: String, nombre: String): KalooUsernameAvailability? {
+        return try {
+            client.get("$baseUrl/api/users/availability") {
+                parameter("username", username)
+                parameter("nombre", nombre)
+            }.body()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun register(req: KalooRegisterRequest): KalooBasicResponse {
         return try {
             client.post("$baseUrl/register") {
@@ -96,6 +123,17 @@ class KalooFeatureApi {
     suspend fun getProfile(username: String): KalooUserProfile? {
         return try {
             client.get("$baseUrl/api/user/$username").body()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun updateProfile(req: KalooUpdateProfileRequest): KalooUserProfile? {
+        return try {
+            client.post("$baseUrl/api/user/update") {
+                contentType(ContentType.Application.Json)
+                setBody(req)
+            }.body()
         } catch (_: Exception) {
             null
         }
