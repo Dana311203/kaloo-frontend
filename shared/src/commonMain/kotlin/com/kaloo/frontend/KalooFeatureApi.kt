@@ -1,0 +1,133 @@
+package com.kaloo.frontend
+
+import io.ktor.client.*
+import io.ktor.client.call.*
+import io.ktor.client.plugins.contentnegotiation.*
+import io.ktor.client.request.*
+import io.ktor.http.*
+import io.ktor.serialization.kotlinx.json.*
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class KalooRegisterRequest(
+    val username: String,
+    val password: String,
+    val nombre: String,
+    val objetivo: String,
+    val peso: Double,
+    val altura: Double
+)
+
+@Serializable
+data class KalooBasicResponse(
+    val success: Boolean,
+    val username: String? = null,
+    val role: String? = null,
+    val message: String? = null
+)
+
+@Serializable
+data class KalooUserProfile(
+    val username: String,
+    val nombre: String,
+    val objetivo: String,
+    val peso: Double,
+    val altura: Double
+)
+
+@Serializable
+data class KalooStreakRequest(val username: String)
+
+@Serializable
+data class KalooStreakDay(
+    val label: String,
+    val date: String,
+    val done: Boolean
+)
+
+@Serializable
+data class KalooStreakResponse(
+    val username: String,
+    val current: Int,
+    val best: Int,
+    val totalDays: Int,
+    val checkedInToday: Boolean,
+    val firstCheckInToday: Boolean,
+    val week: List<KalooStreakDay>
+)
+
+@Serializable
+data class KalooAiRequest(
+    val username: String,
+    val tipo: String,
+    val pregunta: String = ""
+)
+
+@Serializable
+data class KalooAiResponse(
+    val success: Boolean,
+    val respuesta: String
+)
+
+class KalooFeatureApi {
+    private val baseUrl = "https://kaloo-backend.onrender.com"
+
+    private val client = HttpClient {
+        install(ContentNegotiation) {
+            json(Json {
+                ignoreUnknownKeys = true
+                isLenient = true
+            })
+        }
+    }
+
+    suspend fun register(req: KalooRegisterRequest): KalooBasicResponse {
+        return try {
+            client.post("$baseUrl/register") {
+                contentType(ContentType.Application.Json)
+                setBody(req)
+            }.body()
+        } catch (e: Exception) {
+            KalooBasicResponse(success = false, message = "Error de conexión: ${e.message}")
+        }
+    }
+
+    suspend fun getProfile(username: String): KalooUserProfile? {
+        return try {
+            client.get("$baseUrl/api/user/$username").body()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun checkInStreak(username: String): KalooStreakResponse? {
+        return try {
+            client.post("$baseUrl/api/streak/checkin") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooStreakRequest(username))
+            }.body()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun getStreak(username: String): KalooStreakResponse? {
+        return try {
+            client.get("$baseUrl/api/streak/$username").body()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun askAi(username: String, tipo: String, pregunta: String = ""): KalooAiResponse {
+        return try {
+            client.post("$baseUrl/api/ai/recommend") {
+                contentType(ContentType.Application.Json)
+                setBody(KalooAiRequest(username, tipo, pregunta))
+            }.body()
+        } catch (e: Exception) {
+            KalooAiResponse(success = false, respuesta = "No se pudo conectar con el Coach IA: ${e.message}")
+        }
+    }
+}
