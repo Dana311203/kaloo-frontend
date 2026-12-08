@@ -55,7 +55,7 @@ private fun startWebAuthnJs(action: String, username: String, role: String): Uni
                 var savedUser = localStorage.getItem("kaloo_bio_user");
                 var savedRole = localStorage.getItem("kaloo_bio_role") || "CLIENTE";
                 if (!savedCred || !savedUser) {
-                    window.__kalooBioStatus = "ERR:Primero inicia sesión con usuario y contraseña marcando 'Vincular huella'.";
+                    window.__kalooBioStatus = "ERR:Primero inicia sesion con usuario y contrasena marcando Vincular huella.";
                     return;
                 }
                 var rawBin = atob(savedCred);
@@ -80,9 +80,9 @@ private fun startWebAuthnJs(action: String, username: String, role: String): Uni
                 window.__kalooBioStatus = "OK:" + savedUser + ":" + savedRole;
             }
         } catch (e) {
-            window.__kalooBioStatus = "ERR:Verificación biométrica cancelada o no disponible.";
+            window.__kalooBioStatus = "ERR:Verificacion biometrica cancelada o no disponible.";
         }
-    })();
+    })()
     """
 )
 
