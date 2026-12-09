@@ -11,7 +11,8 @@ This is a Kotlin Multiplatform project targeting Android, iOS, Desktop (JVM).
     the [iosMain](./shared/src/iosMain/kotlin) folder would be the right place for such calls.
     Similarly, if you want to edit the Desktop (JVM) specific part, the [jvmMain](./shared/src/jvmMain/kotlin)
     folder is the appropriate location.
-kaloo-frontend-production-c8c52c2f.up.railway.app
+    
+ https://kaloo-frontend-production-c8c52c2f.up.railway.app
 ### Running the apps
 
 Use the run configurations provided by the run widget in your IDE's toolbar. You can also use these commands and options:
