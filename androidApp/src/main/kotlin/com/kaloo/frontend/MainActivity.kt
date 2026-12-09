@@ -1,5 +1,5 @@
 package com.kaloo.frontend // Usa tu paquete real
- https://kaloo-frontend-production-c8c52c2f.up.railway.app
+ kaloo-frontend-production-c8c52c2f.up.railway.app
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.setContent
